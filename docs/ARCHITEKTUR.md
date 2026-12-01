@@ -1,50 +1,67 @@
 # Architektur und Entscheidungen (ADR)
 
+**Randbedingung (Vorgabe):** direkte BLE-Verbindung vom Venus-Pi zur LevelControl,
+keine Zusatz-Mikrocontroller (kein ESP32).
+
 ```mermaid
 flowchart LR
-  LC[Truma LevelControl<br/>an der Gasflasche] -- BLE GATT<br/>(1 Verbindung, kurz) --> ESP
-  subgraph Gaskasten
-    ESP[ESP32-Knoten<br/>ESPHome-Komponente<br/>bevorzugt Ethernet]
-  end
-  ESP -- native API --> HA[Home Assistant]
-  ESP -- UDP 18543<br/>JSON + HMAC-SHA256 --> SVC
-  subgraph Venus OS Pi
-    SVC[truma-lc-bridge<br/>Python stdlib + dbus]
-    BZ[BlueZ<br/>Fallback-Transport] -.-> SVC
-    SVC --> TANK[com.victronenergy.tank.truma_lc_*<br/>FluidType = LPG]
+  LC[Truma LevelControl] -- BLE GATT, kurz --> DG
+  subgraph Pi [Venus OS Raspberry Pi]
+    DG[USB-Dongle<br/>am Verlängerungskabel] -- HCI User Channel<br/>exklusiv --> SVC
+    SVC[truma-lc-bridge<br/>eigener Mini-BLE-Stack<br/>HCI→L2CAP→ATT] --> TANK[com.victronenergy.tank.truma_lc_*<br/>FluidType = LPG]
+    OB[Onboard-Bluetooth] --> BZ[bluetoothd / VenusOS_BLE]
+    OB --> DBS[dbus-ble-sensors / Ruuvi]
     TANK --> GUI[GUI / VRM / MQTT]
   end
-  LC -. BLE GATT (Fallback, mit Etikette) .-> BZ
+  WLAN((WLAN)) -. 2,4 GHz .- OB
 ```
 
-## ADR-001 – Funk aus dem Venus-Pi auslagern (ESP32-Knoten)
+## ADR-001 – Eigener Dongle, exklusiv per HCI User Channel, eigener Mini-Stack
 **Status:** angenommen
-**Kontext:** Die BT/WLAN-Koexistenz auf dem Pi (Befund B2), die Raw-HCI-Übernahme aller Adapter durch `dbus-ble-sensors` (B3) und bereits drei Funkverbraucher (B5) machen eine zuverlässige GATT-Verbindung auf dem Pi unwahrscheinlich. Ein zweiter Dongle half beim Nutzer nicht.
-**Entscheidung:** Ein ESP32 nahe der Flasche liest die LevelControl. **Bevorzugt mit Ethernet** (z. B. Olimex ESP32-POE): Bluetooth hat das Funkteil dort allein. Bei WLAN-Boards empfiehlt sich eine externe Antenne (z. B. ESP32-WROOM-32U), außerdem kein `bluetooth_proxy` auf demselben Knoten (Q8 #9).
-**Konsequenzen:** + Kein Funkkonflikt mit Ruuvi, VenusOS_BLE und WLAN. + Bessere Reichweite in den (oft metallischen) Gaskasten. + Home Assistant bekommt die Werte nativ. − Zusatzhardware (ca. ein ESP32-Board) und eine Netzleitung bzw. WLAN.
-**Verworfene Alternativen:** USB-Verlängerung mit Dongle am Gaskasten (B3: wird trotzdem von `dbus-ble-sensors` übernommen). `bluetooth_proxy` + HA-Integration (löst Venus nicht). Victron-UDP-Repeater (B4: kein Truma-Parser, kein GATT).
+**Kontext:**
+- `dbus-ble-sensors` übernimmt per Raw-HCI **jeden** Adapter (Befund B3). Ein Zweit-Dongle unter BlueZ bekommt deshalb trotzdem die Scan-Steuerung von `dbus-ble-sensors`, die BlueZ-Discovery von VenusOS_BLE und die GATT-Verbindung gleichzeitig ab. Das erklärt plausibel, warum er beim Nutzer nicht half.
+- Onboard-WLAN und -Bluetooth teilen sich ein Funkteil (B2).
 
-## ADR-002 – Venus-Dienst ohne Fremdpakete, Eingang per UDP
-**Status:** angenommen
-**Entscheidung:** Der Dienst nutzt `socket`/`json`/`hmac` aus der Standardbibliothek und das auf Venus vorhandene `dbus-python`, `gi` und `velib_python`. Der ESP schickt signierte UDP-Datagramme (HMAC-SHA256, Replay-Schutz über `boot`+`seq`). Es gibt keinen Broker und kein `opkg` oder `pip` beim Boot (B7).
-**Konsequenz:** Funktioniert offline im Fahrzeug und übersteht Venus-Updates (Installation unter `/data`, Boot-Hook in `/data/rc.local`, Muster wie in Q2). MQTT bleibt optional: Wer dbus-mqtt-devices nutzt, kann parallel anbinden.
+**Entscheidung:**
+1. Ein USB-Dongle wird per `HCI_CHANNEL_USER` exklusiv an diesen Dienst gebunden. Der Linux-Kernel meldet ihn dann gegenüber bluetoothd als entfernt und verweigert weitere Bindungen. Damit ist der Dongle für BlueZ, `dbus-ble-sensors` und VenusOS_BLE **unsichtbar**.
+2. Darauf läuft ein eigener minimaler BLE-Central-Stack in reinem Python (`truma_lc/hci/stack.py`): passiver Scan, LE-Verbindung, ATT-Discovery, Lesen und Write-Command. Er beantwortet MTU-, Parameter-Update- und Server-Anfragen des Sensors und lehnt Pairing ab.
+3. Der Dongle hängt an einem USB-Verlängerungskabel (z. B. 1–3 m) **nahe am Gaskasten und weg von der Pi-WLAN-Antenne**. Räumliche Trennung ist die einzige Maßnahme gegen die 2,4-GHz-Koexistenz, die ohne Zusatzelektronik wirkt.
+4. Ruuvi, SmartBatterySense und PhoenixLoader bleiben unverändert auf dem Onboard-Bluetooth.
 
-## ADR-003 – Lokaler BlueZ-Transport nur als Fallback, mit „Funk-Etikette“
-**Status:** angenommen
-**Entscheidung:** Für Setups ohne ESP gibt es einen GATT-Client über die BlueZ-D-Bus-API, ohne bleak. Es gelten folgende Regeln:
-1. Verbindung **nur**, wenn der Sensor innerhalb von `adv_fresh_s` advertised hat (dann ist er in Reichweite).
-2. Exponentieller Backoff mit Jitter (60 s … 1 h) statt fester Wiederholungen.
+**Konsequenzen:**
+- \+ Keine Konkurrenz um denselben Controller.
+- \+ Volle Kontrolle über Scan-Duty-Cycle, Verbindungsparameter und Timeouts.
+- \+ Keine Abhängigkeit von bluetoothd-Versionen (VenusOS_BLE dokumentiert fehlende Discovery-Methoden unter Venus 3.70).
+- \+ Adresstyp (öffentlich/zufällig) kommt direkt aus dem Advertisement.
+- − Pairing/Verschlüsselung wird nicht unterstützt. Nach Vorbild-Code (liest ohne Pairing) nicht nötig, aber nicht verifiziert (H9).
+- − Eigener Stack = eigene Pflege.
+- − Ein zweiter Dongle ist nötig (z. B. RTL8761B oder CSR8510; laut Vorbild scheitern Barrot-basierte Sticks).
+
+**Verworfene Alternativen:**
+- `dbus-ble-sensors` während der Messung über den Settings-Schalter pausieren: verändert persistente Einstellungen, schreibt bei jeder Messung auf die SD-Karte und unterbricht Ruuvi.
+- Onboard-Bluetooth abschalten: nimmt Ruuvi, PhoenixLoader und SmartBatterySense die Grundlage.
+- `bleak` oder `bumble`: Paketinstallation auf Venus nötig, und bleak bliebe an bluetoothd gebunden (also an die Konkurrenz).
+- ESP32-Funkknoten: durch Vorgabe ausgeschlossen.
+
+## ADR-002 – Venus-Dienst ohne Fremdpakete
+Laufzeit: Python-Standardbibliothek (inkl. `ctypes` für den User-Channel-`bind()`) plus das auf Venus vorhandene `dbus-python`, `gi` und `velib_python`. Kein `pip`/`opkg` beim Boot (vgl. B7). Installation unter `/data`, Boot-Hook in `/data/rc.local` (Muster aus VenusOS_BLE).
+
+## ADR-003 – Funk-Etikette (für beide Transporte)
+1. Verbinden **nur** nach einem frischen, *verbindbaren* Advertisement (ADV_IND/ADV_DIRECT_IND, Alter ≤ `adv_fresh_s`).
+2. Exponentieller Backoff mit Jitter (60 s … 1 h).
 3. Stündliches Versuchsbudget (Default 6).
-4. Systemweite `flock`-Sperre `/run/truma-lc/ble-gatt.lock`, die andere Eigenbauten mitnutzen können.
-5. Der Schlüssel wird gecacht. Bei unplausibler Entschlüsselung wird er einmal neu gelesen.
-6. GATT läuft in einem Worker-Thread auf einer privaten Bus-Verbindung. Der Venus-Dienst blockiert nie.
-7. Modus `auto`: Lokal wird nur gefunkt, solange kein ESP-Knoten liefert (`grace_s`).
+4. Schlüssel-Cache, bei unplausibler Entschlüsselung einmal neu lesen.
+5. Passiver Scan mit konfigurierbarem Duty-Cycle (Default 30 %). Während der Verbindung ist der Scan aus.
+6. Über `/Truma/MeasureNow = 1` kann eine Messung angefordert werden (z. B. aus Node-RED). Das Budget gilt trotzdem.
 
-## ADR-004 – Darstellung als nativer Venus-Tank (LPG)
-**Entscheidung:** Der Dienst heißt `com.victronenergy.tank.truma_lc_<id>`, mit `FluidType=8`. `Capacity` und `Remaining` stehen in m³ (über eine konfigurierbare Flüssigdichte; Default 0,51 kg/L ist eine **Annahme**). Dazu kommen `/Truma/RemainingKg`, `/Truma/BatteryPercent`, `/Truma/Quality`, `/Truma/Source` und `/Truma/AgeSeconds`. Der letzte Wert überlebt Neustarts, `/Status` wechselt nach `stale_after_s` auf „Disconnected“.
+## ADR-004 – Fallback-Transport BlueZ
+`transport = bluez` nutzt bluetoothd über D-Bus (ohne bleak), für Systeme ohne zweiten Dongle. Er konkurriert mit allen anderen BLE-Diensten, daher gibt es eine systemweite `flock`-Sperre `/run/truma-lc/ble-gatt.lock`.
 
-## ADR-005 – Eine Parser-Referenz
-**Entscheidung:** Der ESP überträgt den **entschlüsselten Klartext** (`dec`). Geparst wird auf Venus mit `protocol.parse_plaintext`. Korrekturen am Format (z. B. H3) sind so nur an einer Stelle in Python nötig; die ESP-Werte für Home Assistant müssen dann nachgezogen werden.
+## ADR-005 – Darstellung als nativer Venus-Tank (LPG)
+- Dienst `com.victronenergy.tank.truma_lc_<id>` mit `FluidType=8`.
+- `Capacity`/`Remaining` in m³ über eine konfigurierbare Flüssigdichte (Default 0,51 kg/L = **Annahme**).
+- Zusatzpfade `/Truma/{RemainingKg,BatteryPercent,Quality,Rssi,Source,AgeSeconds,MeasureNow}`.
+- Der letzte Wert überlebt Neustarts; `/Status` wechselt nach `stale_after_s` auf Disconnected.
 
 ## ADR-006 – Lizenz
-GPL-3.0-or-later. Es wurde kein Code des Vorbilds übernommen, nur dokumentierte Protokollfakten, und RC4 ist ein Standardalgorithmus. Die gleiche Lizenz wie das Vorbild vermeidet aber jede Abgrenzungsfrage und erleichtert spätere Rückflüsse. *(Rechtliche Bewertung: keine Rechtsberatung.)*
+GPL-3.0-or-later. Es wurde kein Code des Vorbilds übernommen, nur dokumentierte Protokollfakten; RC4 ist ein Standardalgorithmus. Die gleiche Lizenz wie das Vorbild vermeidet Abgrenzungsfragen. *(Keine Rechtsberatung.)*

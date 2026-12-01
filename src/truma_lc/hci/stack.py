@@ -1,0 +1,420 @@
+"""Minimaler BLE-Central-Stack: HCI -> L2CAP (LE, feste Kanäle) -> ATT-Client.
+
+Bewusst klein gehalten: genau das, was eine LevelControl-Abfrage braucht
+(passiv scannen, verbinden, Charakteristiken finden, lesen, ohne Response
+schreiben, trennen). Kein Pairing (SMP wird höflich abgelehnt), keine
+Mehrfachverbindungen. Referenz: Bluetooth Core Specification, Vol 4 Part E
+(HCI), Vol 3 Part A (L2CAP), Vol 3 Part F (ATT), Vol 3 Part G (GATT).
+
+Getestet gegen einen simulierten Controller (tests/fake_controller.py),
+NICHT gegen reale Hardware.
+"""
+
+from __future__ import annotations
+
+import logging
+import struct
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Optional, Protocol
+
+log = logging.getLogger(__name__)
+
+# H4-Pakettypen
+PKT_CMD, PKT_ACL, PKT_EVT = 0x01, 0x02, 0x04
+
+# Opcodes (OGF << 10 | OCF)
+OP_DISCONNECT = 0x0406
+OP_SET_EVENT_MASK = 0x0C01
+OP_RESET = 0x0C03
+OP_READ_BUFFER_SIZE = 0x1005
+OP_READ_BD_ADDR = 0x1009
+OP_LE_SET_EVENT_MASK = 0x2001
+OP_LE_READ_BUFFER_SIZE = 0x2002
+OP_LE_SET_SCAN_PARAMS = 0x200B
+OP_LE_SET_SCAN_ENABLE = 0x200C
+OP_LE_CREATE_CONN = 0x200D
+OP_LE_CREATE_CONN_CANCEL = 0x200E
+OP_LE_CONN_UPDATE = 0x2013
+
+# Events
+EVT_DISCONN_COMPLETE = 0x05
+EVT_CMD_COMPLETE = 0x0E
+EVT_CMD_STATUS = 0x0F
+EVT_NUM_COMP_PKTS = 0x13
+EVT_LE_META = 0x3E
+LE_CONN_COMPLETE = 0x01
+LE_ADV_REPORT = 0x02
+
+# L2CAP feste Kanäle
+CID_ATT, CID_SIGNAL, CID_SMP = 0x0004, 0x0005, 0x0006
+
+# ATT
+ATT_ERROR_RSP = 0x01
+ATT_MTU_REQ, ATT_MTU_RSP = 0x02, 0x03
+ATT_READ_BY_TYPE_REQ, ATT_READ_BY_TYPE_RSP = 0x08, 0x09
+ATT_READ_REQ, ATT_READ_RSP = 0x0A, 0x0B
+ATT_READ_BLOB_REQ, ATT_READ_BLOB_RSP = 0x0C, 0x0D
+ATT_WRITE_REQ, ATT_WRITE_RSP = 0x12, 0x13
+ATT_NOTIFY, ATT_INDICATE, ATT_CONFIRM = 0x1B, 0x1D, 0x1E
+ATT_WRITE_CMD = 0x52
+ATT_ERR_ATTR_NOT_FOUND = 0x0A
+ATT_ERR_REQ_NOT_SUPPORTED = 0x06
+ATT_RESPONSES = {0x01, 0x03, 0x05, 0x07, 0x09, 0x0B, 0x0D, 0x0F, 0x11, 0x13, 0x17, 0x19}
+ATT_PEER_REQUESTS = {0x04, 0x06, 0x08, 0x0A, 0x0C, 0x0E, 0x10, 0x12, 0x16, 0x18, 0x20}
+DEFAULT_MTU = 23
+GATT_CHARACTERISTIC_DECL = 0x2803
+
+BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
+
+
+class Transport(Protocol):
+    def write(self, data: bytes) -> None: ...
+    def read(self, timeout: float) -> Optional[bytes]: ...
+    def close(self) -> None: ...
+
+
+class HciError(Exception):
+    def __init__(self, msg: str, status: Optional[int] = None) -> None:
+        super().__init__(msg if status is None else f"{msg} (Status 0x{status:02X})")
+        self.status = status
+
+
+class AttError(HciError):
+    pass
+
+
+class Disconnected(HciError):
+    pass
+
+
+def addr_to_bytes(addr: str) -> bytes:
+    return bytes(int(x, 16) for x in reversed(addr.split(":")))
+
+
+def bytes_to_addr(raw: bytes) -> str:
+    return ":".join(f"{b:02X}" for b in reversed(raw))
+
+
+def uuid_from_le(raw: bytes) -> str:
+    if len(raw) == 2:
+        return f"0000{int.from_bytes(raw, 'little'):04x}{BT_BASE_UUID_SUFFIX}"
+    h = raw[::-1].hex()
+    return f"{h[0:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
+
+
+@dataclass
+class Advertisement:
+    address: str
+    address_type: int
+    event_type: int
+    rssi: int
+    data: bytes
+    name: Optional[str] = None
+    uuids: list[str] = field(default_factory=list)
+    manufacturer: dict[int, bytes] = field(default_factory=dict)
+    service_data: dict[str, bytes] = field(default_factory=dict)
+
+
+def parse_ad(adv: Advertisement) -> Advertisement:
+    """AD-Strukturen (Core Spec Supplement Part A) zerlegen."""
+    d, i = adv.data, 0
+    while i < len(d):
+        ln = d[i]
+        if ln == 0 or i + 1 + ln > len(d):
+            break
+        t, v = d[i + 1], d[i + 2: i + 1 + ln]
+        if t in (0x08, 0x09):
+            adv.name = v.decode("utf-8", errors="replace")
+        elif t in (0x02, 0x03):
+            adv.uuids += [uuid_from_le(v[k:k + 2]) for k in range(0, len(v) - 1, 2)]
+        elif t in (0x06, 0x07):
+            adv.uuids += [uuid_from_le(v[k:k + 16]) for k in range(0, len(v) - 15, 16)]
+        elif t == 0xFF and len(v) >= 2:
+            adv.manufacturer[int.from_bytes(v[:2], "little")] = bytes(v[2:])
+        elif t == 0x16 and len(v) >= 2:
+            adv.service_data[uuid_from_le(v[:2])] = bytes(v[2:])
+        i += 1 + ln
+    return adv
+
+
+class Central:
+    def __init__(self, transport: Transport, clock: Callable[[], float] = time.monotonic) -> None:
+        self.t = transport
+        self.clock = clock
+        self.on_advertisement: Optional[Callable[[Advertisement], None]] = None
+        self._cmd: dict[int, bytes] = {}
+        self._conn_complete: Optional[tuple[int, int]] = None  # (status, handle)
+        self._disconnected: set[int] = set()
+        self._att_rsp: Optional[bytes] = None
+        self._rx_frag: dict[int, bytearray] = {}
+        self.notifications: list[tuple[int, bytes]] = []
+        self.acl_mtu = 27
+        self.address: Optional[str] = None
+        self.scanning = False
+
+    # ------------------------------------------------------------ low level
+    def _send_cmd(self, opcode: int, params: bytes = b"") -> None:
+        self.t.write(struct.pack("<BHB", PKT_CMD, opcode, len(params)) + params)
+
+    def command(self, opcode: int, params: bytes = b"", timeout: float = 3.0, check: bool = True) -> bytes:
+        """Sendet ein HCI-Kommando, liefert Rückgabeparameter (CC) bzw. Status-Byte (CS)."""
+        self._cmd.pop(opcode, None)
+        self._send_cmd(opcode, params)
+        deadline = self.clock() + timeout
+        while opcode not in self._cmd:
+            if self.clock() >= deadline:
+                raise HciError(f"Timeout bei HCI-Kommando 0x{opcode:04X}")
+            self.pump(min(0.2, deadline - self.clock()))
+        ret = self._cmd.pop(opcode)
+        if check and ret and ret[0] != 0:
+            raise HciError(f"HCI-Kommando 0x{opcode:04X} fehlgeschlagen", ret[0])
+        return ret
+
+    def pump(self, timeout: float) -> None:
+        pkt = self.t.read(timeout)
+        if not pkt:
+            return
+        kind, body = pkt[0], pkt[1:]
+        if kind == PKT_EVT:
+            self._on_event(body)
+        elif kind == PKT_ACL:
+            self._on_acl(body)
+
+    def _on_event(self, b: bytes) -> None:
+        if len(b) < 2:
+            return
+        code, plen = b[0], b[1]
+        p = b[2:2 + plen]
+        if code == EVT_CMD_COMPLETE and len(p) >= 3:
+            self._cmd[struct.unpack_from("<H", p, 1)[0]] = bytes(p[3:])
+        elif code == EVT_CMD_STATUS and len(p) >= 4:
+            self._cmd[struct.unpack_from("<H", p, 2)[0]] = bytes(p[0:1])
+        elif code == EVT_DISCONN_COMPLETE and len(p) >= 4:
+            handle = struct.unpack_from("<H", p, 1)[0] & 0x0FFF
+            self._disconnected.add(handle)
+            log.debug("Verbindung 0x%03X getrennt, Grund 0x%02X", handle, p[3])
+        elif code == EVT_LE_META and p:
+            sub = p[0]
+            if sub == LE_CONN_COMPLETE and len(p) >= 4:
+                self._conn_complete = (p[1], struct.unpack_from("<H", p, 2)[0] & 0x0FFF)
+            elif sub == LE_ADV_REPORT:
+                self._on_adv_report(p[1:])
+
+    def _on_adv_report(self, p: bytes) -> None:
+        # Sequentielles Layout je Bericht (wie BlueZ' le_advertising_info);
+        # Controller liefern in der Praxis 1 Bericht pro Event.
+        if not p:
+            return
+        n, i = p[0], 1
+        for _ in range(n):
+            if i + 9 > len(p):
+                return
+            evt_type, atype = p[i], p[i + 1]
+            addr = bytes_to_addr(p[i + 2:i + 8])
+            dlen = p[i + 8]
+            data = bytes(p[i + 9:i + 9 + dlen])
+            rssi_i = i + 9 + dlen
+            if rssi_i >= len(p):
+                return
+            rssi = struct.unpack_from("<b", p, rssi_i)[0]
+            i = rssi_i + 1
+            if self.on_advertisement:
+                self.on_advertisement(parse_ad(Advertisement(addr, atype, evt_type, rssi, data)))
+
+    def _on_acl(self, b: bytes) -> None:
+        if len(b) < 4:
+            return
+        hf, dlen = struct.unpack_from("<HH", b)
+        handle, pb = hf & 0x0FFF, (hf >> 12) & 0x3
+        data = b[4:4 + dlen]
+        if pb == 0x01:  # Fortsetzung
+            buf = self._rx_frag.get(handle)
+            if buf is None:
+                return
+            buf += data
+        else:
+            buf = self._rx_frag[handle] = bytearray(data)
+        if len(buf) < 4:
+            return
+        l2len, cid = struct.unpack_from("<HH", buf)
+        if len(buf) < 4 + l2len:
+            return
+        payload = bytes(buf[4:4 + l2len])
+        del self._rx_frag[handle]
+        if cid == CID_ATT:
+            self._on_att(handle, payload)
+        elif cid == CID_SIGNAL:
+            self._on_signal(handle, payload)
+        elif cid == CID_SMP:
+            self._on_smp(handle, payload)
+
+    def _send_l2cap(self, handle: int, cid: int, payload: bytes) -> None:
+        frame = struct.pack("<HH", len(payload), cid) + payload
+        first = True
+        for off in range(0, len(frame), self.acl_mtu):
+            chunk = frame[off:off + self.acl_mtu]
+            pb = 0x00 if first else 0x01  # 00 = erstes, nicht automatisch spülbares Fragment
+            self.t.write(struct.pack("<BHH", PKT_ACL, handle | (pb << 12), len(chunk)) + chunk)
+            first = False
+
+    def _on_att(self, handle: int, pdu: bytes) -> None:
+        if not pdu:
+            return
+        op = pdu[0]
+        if op in ATT_RESPONSES:
+            self._att_rsp = pdu
+        elif op == ATT_MTU_REQ:
+            self._send_l2cap(handle, CID_ATT, struct.pack("<BH", ATT_MTU_RSP, DEFAULT_MTU))
+        elif op in ATT_PEER_REQUESTS:
+            # Wir sind kein GATT-Server: jede Anfrage des Sensors sauber ablehnen
+            self._send_l2cap(handle, CID_ATT, struct.pack("<BBHB", ATT_ERROR_RSP, op, 0, ATT_ERR_REQ_NOT_SUPPORTED))
+        elif op == ATT_NOTIFY and len(pdu) >= 3:
+            self.notifications.append((struct.unpack_from("<H", pdu, 1)[0], pdu[3:]))
+        elif op == ATT_INDICATE and len(pdu) >= 3:
+            self.notifications.append((struct.unpack_from("<H", pdu, 1)[0], pdu[3:]))
+            self._send_l2cap(handle, CID_ATT, bytes([ATT_CONFIRM]))
+
+    def _on_signal(self, handle: int, pdu: bytes) -> None:
+        if len(pdu) < 4:
+            return
+        code, ident = pdu[0], pdu[1]
+        if code == 0x12 and len(pdu) >= 12:  # Connection Parameter Update Request
+            imin, imax, lat, to = struct.unpack_from("<HHHH", pdu, 4)
+            self._send_l2cap(handle, CID_SIGNAL, struct.pack("<BBHH", 0x13, ident, 2, 0x0000))
+            # Annehmen und ohne auf Antwort zu warten umsetzen
+            self._send_cmd(OP_LE_CONN_UPDATE, struct.pack("<HHHHHHH", handle, imin, imax, lat, to, 0, 0))
+        elif code not in (0x01, 0x13):
+            self._send_l2cap(handle, CID_SIGNAL, struct.pack("<BBHH", 0x01, ident, 2, 0x0000))  # Command Reject
+
+    def _on_smp(self, handle: int, pdu: bytes) -> None:
+        if pdu and pdu[0] in (0x01, 0x0B):  # Pairing Request / Security Request
+            log.warning("Sensor verlangt Pairing – vom Mini-Stack nicht unterstützt")
+            self._send_l2cap(handle, CID_SMP, bytes([0x05, 0x05]))  # Pairing Failed: Pairing Not Supported
+
+    # ------------------------------------------------------------ controller
+    def init(self) -> None:
+        self.command(OP_RESET, timeout=5)
+        self.command(OP_SET_EVENT_MASK, struct.pack("<Q", 0x20001FFFFFFFFFFF))
+        self.command(OP_LE_SET_EVENT_MASK, struct.pack("<Q", 0x1F))
+        ret = self.command(OP_LE_READ_BUFFER_SIZE)
+        le_len = struct.unpack_from("<H", ret, 1)[0] if len(ret) >= 3 else 0
+        if le_len == 0:
+            ret = self.command(OP_READ_BUFFER_SIZE)
+            le_len = struct.unpack_from("<H", ret, 1)[0] if len(ret) >= 3 else 27
+        self.acl_mtu = max(27, le_len)
+        ret = self.command(OP_READ_BD_ADDR)
+        self.address = bytes_to_addr(ret[1:7]) if len(ret) >= 7 else None
+
+    def start_scan(self, interval_ms: float = 100.0, window_ms: float = 30.0, active: bool = False) -> None:
+        if self.scanning:
+            return
+        iv, win = int(interval_ms / 0.625), int(window_ms / 0.625)
+        self.command(OP_LE_SET_SCAN_PARAMS, struct.pack("<BHHBB", 1 if active else 0, iv, win, 0, 0))
+        self.command(OP_LE_SET_SCAN_ENABLE, bytes([1, 0]))
+        self.scanning = True
+
+    def stop_scan(self) -> None:
+        if not self.scanning:
+            return
+        self.command(OP_LE_SET_SCAN_ENABLE, bytes([0, 0]), check=False)
+        self.scanning = False
+
+    def connect(self, address: str, address_type: int, timeout: float = 10.0) -> int:
+        self._conn_complete = None
+        params = struct.pack(
+            "<HHBB6sBHHHHHH",
+            0x0060, 0x0030,          # Scan-Intervall/-Fenster beim Verbinden (60/30 ms)
+            0, address_type, addr_to_bytes(address),
+            0,                        # eigene Adresse: öffentlich
+            0x0018, 0x0028,           # Verbindungsintervall 30–50 ms
+            0, 0x01F4,                # Latenz 0, Supervision-Timeout 5 s
+            0, 0,
+        )
+        self.command(OP_LE_CREATE_CONN, params)
+        deadline = self.clock() + timeout
+        while self._conn_complete is None:
+            if self.clock() >= deadline:
+                self.command(OP_LE_CREATE_CONN_CANCEL, check=False)
+                end = self.clock() + 2
+                while self._conn_complete is None and self.clock() < end:
+                    self.pump(0.2)
+                raise HciError(f"Verbindungsaufbau zu {address} nach {timeout:.0f}s abgebrochen")
+            self.pump(0.2)
+        status, handle = self._conn_complete
+        if status != 0:
+            raise HciError(f"Verbindung zu {address} fehlgeschlagen", status)
+        self._disconnected.discard(handle)
+        return handle
+
+    def disconnect(self, handle: int, timeout: float = 3.0) -> None:
+        if handle in self._disconnected:
+            return
+        try:
+            self.command(OP_DISCONNECT, struct.pack("<HB", handle, 0x13), check=False)
+        except HciError:
+            return
+        deadline = self.clock() + timeout
+        while handle not in self._disconnected and self.clock() < deadline:
+            self.pump(0.2)
+
+    def wait(self, seconds: float) -> None:
+        """Warten, dabei Ereignisse weiterverarbeiten (z. B. Sensor-Anfragen beantworten)."""
+        end = self.clock() + seconds
+        while self.clock() < end:
+            self.pump(min(0.2, end - self.clock()))
+
+    # ------------------------------------------------------------------ ATT
+    def _att(self, handle: int, pdu: bytes, timeout: float = 10.0) -> bytes:
+        self._att_rsp = None
+        self._send_l2cap(handle, CID_ATT, pdu)
+        deadline = self.clock() + timeout
+        while self._att_rsp is None:
+            if handle in self._disconnected:
+                raise Disconnected("Sensor hat die Verbindung getrennt")
+            if self.clock() >= deadline:
+                raise AttError(f"ATT-Timeout (Opcode 0x{pdu[0]:02X})")
+            self.pump(min(0.2, deadline - self.clock()))
+        rsp = self._att_rsp
+        if rsp[0] == ATT_ERROR_RSP and len(rsp) >= 5:
+            raise AttError(f"ATT-Fehler auf 0x{rsp[1]:02X} @0x{struct.unpack_from('<H', rsp, 2)[0]:04X}", rsp[4])
+        return rsp
+
+    def discover_characteristics(self, handle: int) -> dict[str, int]:
+        """UUID -> Value-Handle, per Read By Type (0x2803) über den ganzen Bereich."""
+        found: dict[str, int] = {}
+        start = 0x0001
+        while start <= 0xFFFF:
+            try:
+                rsp = self._att(handle, struct.pack("<BHHH", ATT_READ_BY_TYPE_REQ, start, 0xFFFF,
+                                                    GATT_CHARACTERISTIC_DECL))
+            except AttError as exc:
+                if exc.status == ATT_ERR_ATTR_NOT_FOUND:
+                    break
+                raise
+            if rsp[0] != ATT_READ_BY_TYPE_RSP or len(rsp) < 2:
+                break
+            rec_len, last = rsp[1], start
+            for off in range(2, len(rsp) - rec_len + 1, rec_len):
+                rec = rsp[off:off + rec_len]
+                decl_handle, _props, value_handle = struct.unpack_from("<HBH", rec)
+                found[uuid_from_le(rec[5:])] = value_handle
+                last = decl_handle
+            if last < start:
+                break
+            start = last + 1
+        return found
+
+    def read(self, handle: int, attr: int) -> bytes:
+        rsp = self._att(handle, struct.pack("<BH", ATT_READ_REQ, attr))
+        value = bytearray(rsp[1:])
+        while len(rsp) - 1 == DEFAULT_MTU - 1:  # evtl. länger -> Read Blob
+            try:
+                rsp = self._att(handle, struct.pack("<BHH", ATT_READ_BLOB_REQ, attr, len(value)))
+            except AttError:
+                break
+            value += rsp[1:]
+        return bytes(value)
+
+    def write_without_response(self, handle: int, attr: int, value: bytes) -> None:
+        self._send_l2cap(handle, CID_ATT, struct.pack("<BH", ATT_WRITE_CMD, attr) + value)

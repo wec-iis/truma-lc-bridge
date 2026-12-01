@@ -5,8 +5,8 @@ das ebenfalls ohne bleak auskommt). Die blockierenden GATT-Aufrufe laufen in
 einem Worker-Thread auf einer *privaten* System-Bus-Verbindung, damit der
 GLib-Hauptloop (und damit der Venus-D-Bus-Dienst) nie blockiert.
 
-Wichtig: Dieser Transport ist der *Fallback*. Empfohlen ist der entfernte
-ESP32-Knoten (docs/ARCHITEKTUR.md, ADR-001).
+Wichtig: Dieser Transport ist der *Fallback* (transport = bluez). Empfohlen ist
+der exklusive Dongle über den HCI User Channel (docs/ARCHITEKTUR.md, ADR-001).
 """
 
 from __future__ import annotations

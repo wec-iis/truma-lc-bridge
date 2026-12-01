@@ -76,10 +76,14 @@ Muster „Spezialprotokoll auf Mikrocontroller nah am Gerät, Transport per Netz
 ### B10 – Neuere Sensor-Firmware  *(belegt, Q1 Commit dc3c164)*
 Keine feste Hersteller-ID 0x5000 mehr, „erste Bytes ändern sich mit jedem Paket“. Advertised wird Dienst 0x0A00, der Name ist `"T" + Byte + Flaschentyp`. *Hypothese H1:* Die wechselnden Bytes könnten verschlüsselte Messdaten sein. Dann wäre ein **passiver** Empfang ohne Verbindung möglich (wie bei Victron Instant Readout).
 
-## 3. Schlussfolgerungen für das Neudesign
+### B11 – VenusOS_BLE ist fest auf `hci0` verdrahtet  *(belegt, Code Q2)*
+`BluezVictronScanner(..., adapter_path="/org/bluez/hci0")` wird ohne Konfigurationsmöglichkeit erzeugt (`__main__.py`). *Abgeleitet:* Wird der neue USB-Dongle beim Booten zu `hci0` und der Onboard-Chip zu `hci1`, würde VenusOS_BLE den (dann exklusiv belegten) Dongle ansprechen. Prüfung mit `tools/lc_probe.py adapters` (siehe H10).
 
-1. **Funk dort, wo die Flasche ist, nicht auf dem Venus-Pi.** Die Probleme B2, B3 und B5 entstehen durch die Physik bzw. die Venus-Architektur. Ein Treiber auf dem Pi kann sie mildern, aber nicht beseitigen. → ADR-001
-2. **Venus-Integration ohne Zusatzpakete.** Nötig sind nur die Standardbibliothek und das auf Venus vorhandene dbus-python/GLib; es gibt kein Online-Nachinstallieren (B7). → ADR-002
-3. **Wenn lokal gefunkt wird, dann mit Etikette:** Verbinden nur nach frischem Advertisement, Backoff, Stundenbudget, Systemsperre, Schlüssel-Cache. → ADR-003
-4. **Nativer Venus-Tank (LPG)** statt Batterie- oder Generic-Missbrauch. → ADR-004
-5. **Messbar machen statt raten:** Diagnosewerkzeuge für H1–H6. → VERIFIKATIONSPLAN
+## 3. Schlussfolgerungen für das Neudesign
+Vorgabe: **direkte BLE-Verbindung vom Venus-Pi, ohne ESP32.**
+
+1. **Der Dongle muss dem Dienst allein gehören.** Ein Dongle, den BlueZ verwaltet, wird von `dbus-ble-sensors` mitbenutzt (B3). Lösung: HCI User Channel plus eigener Mini-Stack (ADR-001).
+2. **Räumliche Trennung** vom Pi-WLAN per USB-Verlängerung zum Gaskasten mildert B2 und verbessert die Reichweite (B9: ca. 10 m laut Anleitung, Gaskasten oft metallisch).
+3. **Etikette** statt Dauerfeuer: verbinden nur nach frischem, verbindbarem Advertisement, mit Backoff und Budget (ADR-003).
+4. **Venus-Integration ohne Zusatzpakete** (ADR-002) und als nativer LPG-Tank (ADR-005).
+5. **Messbar machen statt raten:** `tools/lc_probe.py` (BlueZ- und HCI-Modus) und `tools/venus_bt_diag.sh` → VERIFIKATIONSPLAN.

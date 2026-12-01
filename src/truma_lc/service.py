@@ -1,17 +1,20 @@
-"""Hauptdienst für Venus OS: Quellen (UDP-Knoten, lokales BlueZ) -> Tankdienste."""
+"""Hauptdienst für Venus OS: direkte BLE-Verbindung zur LevelControl -> Tankdienste.
+
+Transporte:
+* ``hci``   – eigener USB-Dongle exklusiv im HCI User Channel (empfohlen,
+              ADR-001). Ein Worker-Thread besitzt den Controller.
+* ``bluez`` – gemeinsamer Adapter über bluetoothd (Fallback, ADR-003).
+"""
 
 from __future__ import annotations
 
 import logging
-import socket
 import threading
 import time
 from typing import Optional
 
-from .bluez_gatt import DEVICE_IFACE, PROPS_IFACE, BluezGattReader
 from .config import AppConfig, BottleConfig
 from .etiquette import DeviceSchedule, radio_lock
-from .ingest_udp import DatagramDecoder, IngestError
 from .protocol import Reading, parse_plaintext
 from .state import StateStore
 from .venus_tank import TankPublisher
@@ -20,33 +23,24 @@ log = logging.getLogger(__name__)
 
 
 class Bottle:
-    def __init__(self, cfg: BottleConfig, app: AppConfig, publisher: TankPublisher) -> None:
+    def __init__(self, cfg: BottleConfig, schedule: DeviceSchedule, publisher: TankPublisher) -> None:
         self.cfg = cfg
+        self.schedule = schedule
         self.publisher = publisher
-        self.schedule = DeviceSchedule(app.etiquette)
-        self.last_remote: Optional[float] = None
-
-    def wants_local(self, remote_grace_s: float) -> bool:
-        if self.cfg.transport == "remote":
-            return False
-        if self.cfg.transport == "local":
-            return True
-        # auto: lokal nur, solange kein Funkknoten liefert
-        return self.last_remote is None or time.monotonic() - self.last_remote > remote_grace_s
 
 
 class Service:
-    def __init__(self, app: AppConfig) -> None:
+    def __init__(self, app: AppConfig, transport_factory=None) -> None:
         self.app = app
         self.state = StateStore(app.state_path)
         self.bottles: dict[str, Bottle] = {}
-        self.decoder = DatagramDecoder(app.udp_secret)
-        self.reader = BluezGattReader(app.adapter_address, app.trigger_measurement)
+        self._transport_factory = transport_factory
         self._busy = threading.Event()
+        self.worker = None
         self.GLib = None
 
     # ---------------------------------------------------------------- setup
-    def start(self) -> None:
+    def start(self, run_loop: bool = True) -> None:
         import dbus
         from dbus.mainloop.glib import DBusGMainLoop, threads_init
         from gi.repository import GLib
@@ -56,22 +50,25 @@ class Service:
         DBusGMainLoop(set_as_default=True)
 
         for b in self.app.bottles:
+            sched = DeviceSchedule(self.app.etiquette)
             pub = TankPublisher(
-                b.id, b.device_instance, b.name, b.bottle_kg,
-                self.app.lpg_density_kg_l, self.app.stale_after_s, self.app.vedbus_path,
+                b.id, b.device_instance, b.name, b.bottle_kg, self.app.lpg_density_kg_l,
+                self.app.stale_after_s, self.app.vedbus_path, on_measure_now=sched.request_now,
             )
-            bottle = Bottle(b, self.app, pub)
+            bottle = Bottle(b, sched, pub)
             self.bottles[b.address] = bottle
             self._restore(bottle)
 
-        self._open_udp()
-        if self.app.local_enabled and any(b.cfg.transport != "remote" for b in self.bottles.values()):
+        if self.app.radio.transport == "hci":
+            self._start_hci()
+        else:
             self._watch_bluez(dbus.SystemBus())
-            GLib.timeout_add_seconds(2, self._tick)
+            GLib.timeout_add_seconds(2, self._bluez_tick)
         GLib.timeout_add_seconds(30, self._refresh)
-        log.info("truma-lc-bridge läuft: %d Flasche(n), UDP %s:%d, lokal=%s",
-                 len(self.bottles), self.app.udp_bind, self.app.udp_port, self.app.local_enabled)
-        GLib.MainLoop().run()
+        log.info("truma-lc-bridge läuft: %d Flasche(n), Transport %s",
+                 len(self.bottles), self.app.radio.transport)
+        if run_loop:
+            GLib.MainLoop().run()
 
     def _restore(self, bottle: Bottle) -> None:
         dev = self.state.device(bottle.cfg.address)
@@ -79,57 +76,69 @@ class Service:
             try:
                 reading = parse_plaintext(bytes.fromhex(dev["last_plain"]))
                 age = max(0.0, time.time() - float(dev["last_wall"]))
-                bottle.publisher.publish(reading, f"{dev.get('source', '?')} (gespeichert)", age_s=age)
+                bottle.publisher.publish(reading, "gespeichert", age_s=age)
             except Exception as exc:  # noqa: BLE001
                 log.warning("Gespeicherter Wert für %s unbrauchbar: %s", bottle.cfg.address, exc)
 
-    # --------------------------------------------------------------- remote
-    def _open_udp(self) -> None:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((self.app.udp_bind, self.app.udp_port))
-        sock.setblocking(False)
-        self._sock = sock
-        self.GLib.io_add_watch(sock.fileno(), self.GLib.IO_IN, self._on_udp)
+    # ------------------------------------------------------------ HCI (Primär)
+    def _start_hci(self) -> None:
+        from .hci.worker import HciWorker, Target, WorkerConfig
 
-    def _on_udp(self, *_args) -> bool:
-        try:
-            data, src = self._sock.recvfrom(1024)
-        except BlockingIOError:
-            return True
-        try:
-            rr = self.decoder.decode(data)
-        except IngestError as exc:
-            log.warning("UDP von %s verworfen: %s", src[0], exc)
-            return True
-        bottle = self.bottles.get(rr.address)
-        if bottle is None:
-            log.debug("UDP-Messung für unkonfigurierte Adresse %s", rr.address)
-            return True
-        bottle.last_remote = time.monotonic()
-        self._accept(bottle, rr.reading, f"remote:{rr.node}", rr.rssi)
-        return True
+        rc = self.app.radio
+        factory = self._transport_factory or self._open_user_channel
+        cfg = WorkerConfig(
+            scan_interval_ms=rc.scan_interval_ms, scan_window_ms=rc.scan_window_ms,
+            connect_timeout_s=rc.connect_timeout_s, trigger_measurement=rc.trigger_measurement,
+            measure_wait_s=rc.measure_wait_s, adv_log_path=rc.adv_log_path,
+        )
+        targets = [Target(addr, b.schedule) for addr, b in self.bottles.items()]
+        self.worker = HciWorker(
+            factory, targets, cfg,
+            get_password=self.state.get_password,
+            on_reading=lambda a, r, rssi, pw: self.GLib.idle_add(self._hci_reading, a, r, rssi, pw),
+            on_failure=lambda a, e: self.GLib.idle_add(self._failure, a, e),
+        )
+        self.worker.start()
 
-    # ---------------------------------------------------------------- local
+    def _open_user_channel(self):
+        from .hci.linux import UserChannel, resolve_adapter
+
+        rc = self.app.radio
+        adapter = resolve_adapter(rc.adapter_address, rc.adapter_index, rc.allow_non_usb)
+        log.info("Übernehme %s (%s, %s) exklusiv per HCI User Channel", adapter.name, adapter.address, adapter.bus)
+        return UserChannel.open(adapter.index)
+
+    def _hci_reading(self, addr: str, reading: Reading, rssi: Optional[int], password: bytes) -> bool:
+        self.state.set_password(addr, password)
+        bottle = self.bottles.get(addr)
+        if bottle:
+            self._accept(bottle, reading, "hci", rssi)
+        return False
+
+    def _failure(self, addr: str, exc: Exception) -> bool:
+        b = self.bottles.get(addr)
+        wait = (b.schedule.next_allowed - time.monotonic()) if b else 0
+        log.warning("%s: Messung fehlgeschlagen (%s); nächster Versuch frühestens in %.0fs", addr, exc, wait)
+        return False
+
+    # ------------------------------------------------------ BlueZ (Fallback)
     def _watch_bluez(self, bus) -> None:
+        from .bluez_gatt import ADAPTER_IFACE, BLUEZ, DEVICE_IFACE, OM_IFACE, PROPS_IFACE, find_adapter_path
+
         def on_props(interface, changed, _invalidated, path=None):
             if interface != DEVICE_IFACE or not path or "/dev_" not in path:
                 return
-            addr = path.rsplit("/dev_", 1)[1].replace("_", ":").upper()
-            bottle = self.bottles.get(addr)
+            bottle = self.bottles.get(path.rsplit("/dev_", 1)[1].replace("_", ":").upper())
             if bottle and ("RSSI" in changed or "ManufacturerData" in changed or "ServiceData" in changed):
                 bottle.schedule.note_advertisement()
 
         bus.add_signal_receiver(on_props, dbus_interface=PROPS_IFACE,
                                 signal_name="PropertiesChanged", path_keyword="path")
-        # An bestehender BlueZ-Discovery teilnehmen (BlueZ bündelt Discovery-Clients).
         try:
             import dbus
 
-            from .bluez_gatt import ADAPTER_IFACE, BLUEZ, OM_IFACE, find_adapter_path
-
             objs = dbus.Interface(bus.get_object(BLUEZ, "/"), OM_IFACE).GetManagedObjects()
-            apath = find_adapter_path(objs, self.app.adapter_address)
+            apath = find_adapter_path(objs, self.app.radio.adapter_address)
             adapter = dbus.Interface(bus.get_object(BLUEZ, apath), ADAPTER_IFACE)
             adapter.SetDiscoveryFilter({"Transport": "le", "DuplicateData": dbus.Boolean(True)})
             adapter.StartDiscovery()
@@ -137,43 +146,42 @@ class Service:
         except Exception as exc:  # noqa: BLE001
             log.warning("BlueZ-Discovery nicht startbar (nicht fatal): %s", exc)
 
-    def _tick(self) -> bool:
+    def _bluez_tick(self) -> bool:
         if self._busy.is_set():
             return True
         for bottle in self.bottles.values():
-            if not bottle.wants_local(self.app.remote_grace_s):
-                continue
-            ok, why = bottle.schedule.should_connect()
-            if not ok:
-                log.debug("%s: kein Verbindungsaufbau (%s)", bottle.cfg.address, why)
-                continue
-            bottle.schedule.note_attempt()
-            self._busy.set()
-            threading.Thread(target=self._local_worker, args=(bottle,), daemon=True).start()
-            break  # immer nur eine GATT-Verbindung gleichzeitig
+            ok, _why = bottle.schedule.should_connect()
+            if ok:
+                bottle.schedule.note_attempt()
+                self._busy.set()
+                threading.Thread(target=self._bluez_worker, args=(bottle,), daemon=True).start()
+                break
         return True
 
-    def _local_worker(self, bottle: Bottle) -> None:
+    def _bluez_worker(self, bottle: Bottle) -> None:
+        from .bluez_gatt import BluezGattReader
+
+        rc = self.app.radio
+        reader = BluezGattReader(rc.adapter_address, rc.trigger_measurement, rc.measure_wait_s)
         addr = bottle.cfg.address
         try:
             with radio_lock() as held:
                 if not held:
                     raise TimeoutError("Funk-Sperre belegt")
-                reading, password = self.reader.read(addr, self.state.get_password(addr))
-            self.state.set_password(addr, password)
-            self.GLib.idle_add(self._local_done, bottle, reading, None)
+                reading, password = reader.read(addr, self.state.get_password(addr))
+            self.GLib.idle_add(self._bluez_done, bottle, reading, password, None)
         except Exception as exc:  # noqa: BLE001
-            self.GLib.idle_add(self._local_done, bottle, None, exc)
+            self.GLib.idle_add(self._bluez_done, bottle, None, None, exc)
 
-    def _local_done(self, bottle: Bottle, reading: Optional[Reading], exc: Optional[Exception]) -> bool:
+    def _bluez_done(self, bottle: Bottle, reading, password, exc) -> bool:
         self._busy.clear()
         if reading is not None:
             bottle.schedule.note_success()
-            self._accept(bottle, reading, "local")
+            self.state.set_password(bottle.cfg.address, password)
+            self._accept(bottle, reading, "bluez")
         else:
             bottle.schedule.note_failure()
-            log.warning("%s: lokale Messung fehlgeschlagen (%s); nächster Versuch frühestens in %.0fs",
-                        bottle.cfg.address, exc, bottle.schedule.next_allowed - time.monotonic())
+            self._failure(bottle.cfg.address, exc)
         return False
 
     # --------------------------------------------------------------- common
@@ -182,7 +190,7 @@ class Service:
                  reading.percent, reading.kg, reading.temperature_c, reading.battery)
         bottle.publisher.publish(reading, source, rssi)
         self.state.update(bottle.cfg.address, last_plain=reading.plaintext_hex,
-                          last_wall=int(time.time()), source=source.split(":")[0])
+                          last_wall=int(time.time()), source=source)
 
     def _refresh(self) -> bool:
         for b in self.bottles.values():

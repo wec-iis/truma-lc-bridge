@@ -42,6 +42,7 @@ class TankPublisher:
         vedbus_path: str = "/opt/victronenergy/dbus-systemcalc-py/ext/velib_python",
         service_factory: Optional[Any] = None,
         clock=time.monotonic,
+        on_measure_now: Optional[Any] = None,
     ) -> None:
         self.density = lpg_density_kg_l
         self.stale_after_s = stale_after_s
@@ -71,6 +72,14 @@ class TankPublisher:
         s.add_path("/Truma/Rssi", None)
         s.add_path("/Truma/Source", None)
         s.add_path("/Truma/AgeSeconds", None)
+
+        def _measure_now(_path, value):
+            if value and on_measure_now:
+                on_measure_now()
+            return True
+
+        # 1 schreiben = Messung beim nächsten Advertisement auslösen (Budget gilt weiter)
+        s.add_path("/Truma/MeasureNow", 0, writeable=True, onchangecallback=_measure_now)
         if hasattr(s, "register"):
             s.register()
 

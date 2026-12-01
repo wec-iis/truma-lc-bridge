@@ -1,16 +1,15 @@
-"""Smoke-Test des Venus-Dienstes mit gefälschten dbus/GLib/vedbus-Modulen.
+"""Smoke-Test des Venus-Dienstes: simulierter Controller -> HCI-Worker -> GLib -> Tankdienst.
 
-Prüft die Verdrahtung UDP-Eingang -> Tankdienst -> Zustandsdatei, ohne
-Venus OS. (Echte D-Bus-/BlueZ-Interaktion ist damit NICHT getestet.)
+dbus/GLib/vedbus sind gefälscht; echte Venus- und Kernel-Interaktion ist damit
+NICHT getestet.
 """
 
 import json
-import socket
 import sys
 import time
 import types
 
-from truma_lc.ingest_udp import sign
+from fake_controller import FakeLevelControl
 
 
 class FakeVeDbusService(dict):
@@ -31,76 +30,60 @@ class FakeVeDbusService(dict):
 def _install_fakes(monkeypatch):
     dbus = types.ModuleType("dbus")
     dbus.SystemBus = lambda private=False: object()
-    dbus.Boolean = bool
-    mainloop = types.ModuleType("dbus.mainloop")
     glibml = types.ModuleType("dbus.mainloop.glib")
     glibml.DBusGMainLoop = lambda set_as_default=False: None
     glibml.threads_init = lambda: None
-    gi = types.ModuleType("gi")
     repo = types.ModuleType("gi.repository")
 
     class GLib:
-        IO_IN = 1
-        watches = []
+        pending = []
 
         @staticmethod
-        def io_add_watch(fd, cond, cb):
-            GLib.watches.append(cb)
+        def idle_add(fn, *args):
+            GLib.pending.append((fn, args))
 
         @staticmethod
         def timeout_add_seconds(_s, _cb):
             pass
 
-        class MainLoop:
-            def run(self):
-                pass
-
     repo.GLib = GLib
     vedbus = types.ModuleType("vedbus")
     vedbus.VeDbusService = FakeVeDbusService
-    for name, mod in {"dbus": dbus, "dbus.mainloop": mainloop, "dbus.mainloop.glib": glibml,
-                      "gi": gi, "gi.repository": repo, "vedbus": vedbus}.items():
+    for name, mod in {"dbus": dbus, "dbus.mainloop": types.ModuleType("dbus.mainloop"),
+                      "dbus.mainloop.glib": glibml, "gi": types.ModuleType("gi"),
+                      "gi.repository": repo, "vedbus": vedbus}.items():
         monkeypatch.setitem(sys.modules, name, mod)
     return GLib
 
 
-def _free_port():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
-
-
-def test_udp_to_tank(monkeypatch, tmp_path):
+def test_hci_to_tank(monkeypatch, tmp_path):
     glib = _install_fakes(monkeypatch)
     from truma_lc.config import AppConfig, BottleConfig
     from truma_lc.service import Service
 
-    port = _free_port()
-    app = AppConfig(state_path=str(tmp_path / "state.json"), udp_bind="127.0.0.1", udp_port=port,
-                    udp_secret=b"k", vedbus_path="")
-    app.bottles = [BottleConfig("links", "AA:BB:CC:DD:EE:FF", "Gas links", 11.0, 40, "remote")]
-    svc = Service(app)
-    svc.start()
+    fake = FakeLevelControl()
+    app = AppConfig(state_path=str(tmp_path / "state.json"), vedbus_path="")
+    app.radio.adapter_address = "00:1A:7D:DA:71:13"
+    app.radio.measure_wait_s = 0.2
+    app.bottles = [BottleConfig("links", fake.address, "Gas links", 11.0, 40)]
+    svc = Service(app, transport_factory=lambda: fake)
+    svc.start(run_loop=False)
     tank = FakeVeDbusService.instances[-1]
-    assert tank.name == "com.victronenergy.tank.truma_lc_links"
-    assert tank["/Status"] == 1
+    assert tank.name == "com.victronenergy.tank.truma_lc_links" and tank["/Status"] == 1
 
-    body = json.dumps({"v": 1, "node": "gk", "boot": "x", "seq": 1, "mac": "aa:bb:cc:dd:ee:ff",
-                       "dec": bytes([42, 46, 0, 77, 0xFE, 0, 0x80]).hex()}).encode()
-    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    tx.sendto(sign(b"k", body), ("127.0.0.1", port))
-    time.sleep(0.1)
-    glib.watches[-1]()
+    deadline = time.time() + 10
+    while not glib.pending and time.time() < deadline:
+        time.sleep(0.05)
+    svc.worker.stop()
+    for fn, args in glib.pending:
+        fn(*args)
 
-    assert (tank["/Level"], tank["/Truma/RemainingKg"], tank["/Temperature"]) == (42, 4.6, -2)
-    assert tank["/Status"] == 0 and tank["/Truma/Source"] == "remote:gk"
-    saved = json.loads((tmp_path / "state.json").read_text())
-    assert saved["devices"]["AA:BB:CC:DD:EE:FF"]["last_plain"].startswith("2a2e00")
+    assert (tank["/Level"], tank["/Truma/RemainingKg"], tank["/Temperature"]) == (73, 8.1, -3)
+    assert tank["/Status"] == 0 and tank["/Truma/Source"] == "hci" and tank["/Truma/Rssi"] == -67
+    saved = json.loads((tmp_path / "state.json").read_text())["devices"][fake.address]
+    assert saved["password"] == fake.password.hex() and saved["last_plain"].startswith("4951")
 
-    # Neustart: gespeicherter Wert wird wieder angezeigt
-    Service(app).start()
+    # Neustart: gespeicherter Wert erscheint sofort wieder
+    Service(app, transport_factory=lambda: FakeLevelControl(connectable=False)).start(run_loop=False)
     restored = FakeVeDbusService.instances[-1]
-    assert restored["/Level"] == 42 and restored["/Status"] == 0
-    svc._sock.close()
+    assert restored["/Level"] == 73 and restored["/Status"] == 0

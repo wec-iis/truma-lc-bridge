@@ -1,0 +1,140 @@
+import random
+import struct
+
+import pytest
+
+from truma_lc import protocol as p
+from truma_lc.etiquette import DeviceSchedule, EtiquetteConfig
+from truma_lc.hci import stack as s
+from truma_lc.hci.worker import HciWorker, Target, WorkerConfig
+
+from fake_controller import FakeLevelControl
+
+
+class Clock:
+    """Simulierte Zeit: jeder Lesezugriff ohne Daten 'verbraucht' das Timeout."""
+
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+class TimedTransport:
+    def __init__(self, inner, clock):
+        self.inner, self.clock = inner, clock
+
+    def write(self, data):
+        self.inner.write(data)
+
+    def read(self, timeout):
+        pkt = self.inner.read(timeout)
+        self.clock.t += 0.01 if pkt else timeout
+        return pkt
+
+    def close(self):
+        pass
+
+
+def make(**kw):
+    clock = Clock()
+    fake = FakeLevelControl(**kw)
+    central = s.Central(TimedTransport(fake, clock), clock)
+    return fake, central, clock
+
+
+def test_uuid_and_addr_helpers():
+    assert s.addr_to_bytes("AA:BB:CC:DD:EE:FF") == bytes([0xFF, 0xEE, 0xDD, 0xCC, 0xBB, 0xAA])
+    assert s.bytes_to_addr(bytes([0xFF, 0xEE, 0xDD, 0xCC, 0xBB, 0xAA])) == "AA:BB:CC:DD:EE:FF"
+    raw = bytes.fromhex(p.UUID_SERVICE.replace("-", ""))[::-1]
+    assert s.uuid_from_le(raw) == p.UUID_SERVICE
+    assert s.uuid_from_le(b"\x00\x0a") == p.ADV_SERVICE_UUID
+
+
+def test_init_and_scan_parses_advertisement():
+    fake, c, _ = make()
+    c.init()
+    assert c.address == "00:1A:7D:DA:71:13" and c.acl_mtu == 27
+    seen = []
+    c.on_advertisement = seen.append
+    c.start_scan()
+    c.pump(0.1)
+    adv = seen[0]
+    assert adv.address == "C0:11:22:33:44:55" and adv.address_type == 1 and adv.rssi == -67
+    assert p.looks_like_levelcontrol(adv.uuids)
+    assert p.friendly_name(adv.name) == "Alugas 11k"
+
+
+def test_full_gatt_session_and_peer_requests_answered():
+    fake, c, _ = make(extra_chars=6)  # mehrere Read-By-Type-Runden erzwingen
+    c.init()
+    h = c.connect(fake.address, fake.address_type)
+    chars = c.discover_characteristics(h)
+    assert {p.UUID_PASSWORD, p.UUID_MEASUREMENT, p.UUID_TRIGGER} <= set(chars)
+    pw = c.read(h, chars[p.UUID_PASSWORD])
+    reading = p.decode_measurement(pw, c.read(h, chars[p.UUID_MEASUREMENT]))
+    assert (reading.percent, reading.kg, reading.temperature_c) == (73, 8.1, -3)
+    c.disconnect(h)
+    assert not fake.connected
+    replies = fake.host_replies
+    assert any(r[0] == s.CID_ATT and r[1] == s.ATT_MTU_RSP for r in replies)                    # MTU beantwortet
+    assert any(r[0] == s.CID_ATT and r[1] == s.ATT_ERROR_RSP and r[2] == 0x10 for r in replies)  # Server-Anfrage abgelehnt
+    assert any(r[0] == s.CID_SIGNAL and r[1] == 0x13 for r in replies)                          # Param-Update akzeptiert
+
+
+def test_connect_timeout_cancels():
+    fake, c, _ = make(fail_connect=True)
+    c.init()
+    with pytest.raises(s.HciError):
+        c.connect(fake.address, fake.address_type, timeout=2)
+
+
+def _worker(fake_kw=None, password_cache=None, **etq):
+    clock = Clock()
+    fake = FakeLevelControl(**(fake_kw or {}))
+    central = s.Central(TimedTransport(fake, clock), clock)
+    central.init()
+    sched = DeviceSchedule(EtiquetteConfig(jitter=0.0, **etq), clock=clock, rng=random.Random(0))
+    results, failures, saved = [], [], {}
+    if password_cache:
+        saved[fake.address] = password_cache
+    w = HciWorker(lambda: None, [Target(fake.address, sched)], WorkerConfig(measure_wait_s=1.0),
+                  get_password=saved.get,
+                  on_reading=lambda a, r, rssi, pw: (results.append((a, r, rssi)), saved.__setitem__(a, pw)),
+                  on_failure=lambda a, e: failures.append((a, e)), clock=clock)
+    return w, central, fake, sched, results, failures, saved
+
+
+def test_worker_measures_after_advertisement_with_trigger():
+    w, c, fake, sched, results, failures, saved = _worker()
+    w.run_once(c, max_seconds=30)
+    assert not failures
+    addr, r, rssi = results[0]
+    assert r.percent == 73 and rssi == -67
+    assert fake.trigger_writes == [p.TRIGGER_INIT, p.TRIGGER_MEASURE]
+    assert saved[addr] == fake.password
+    assert c.scanning and len(results) == 1  # Intervall verhindert zweite Messung
+
+
+def test_worker_never_connects_to_non_connectable():
+    w, c, fake, sched, results, failures, _ = _worker(fake_kw={"connectable": False})
+    w.run_once(c, max_seconds=30)
+    assert not results and not failures and fake.adv_emitted > 0
+
+
+def test_worker_recovers_from_stale_cached_password():
+    w, c, fake, *_rest = _worker(password_cache=b"\x99\x98\x97\x96\x95")
+    results, failures, saved = _rest[1], _rest[2], _rest[3]
+    w.run_once(c, max_seconds=30)
+    assert not failures and results[0][1].percent == 73
+    assert saved[fake.address] == fake.password
+
+
+def test_worker_backoff_on_failure():
+    w, c, fake, sched, results, failures, _ = _worker(fake_kw={"fail_connect": True},
+                                                      backoff_initial_s=600, max_attempts_per_hour=10)
+    w.cfg.connect_timeout_s = 2
+    w.run_once(c, max_seconds=120)
+    assert len(failures) == 1 and not results  # danach 600 s Backoff
+    assert sched.failures == 1

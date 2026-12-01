@@ -1,7 +1,7 @@
 [project]
 name = "truma-lc-bridge"
 version = "0.1.0"
-description = "Truma LevelControl -> Victron Venus OS (Tankdienst) über ESP32-Funkknoten oder BlueZ"
+description = "Truma LevelControl -> Victron Venus OS (Tankdienst) per direkter BLE-Verbindung (exklusiver HCI-Dongle)"
 requires-python = ">=3.9"
 license = { text = "GPL-3.0-or-later" }
 dependencies = []  # Laufzeit auf Venus OS: nur Standardbibliothek + dbus-python/PyGObject (vorinstalliert)
@@ -10,5 +10,5 @@ dependencies = []  # Laufzeit auf Venus OS: nur Standardbibliothek + dbus-python
 test = ["pytest>=7"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "tests"]
 testpaths = ["tests"]

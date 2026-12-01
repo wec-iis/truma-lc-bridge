@@ -49,34 +49,58 @@ def test_kg_to_m3():
     assert kg_to_m3(5.1, 0.51) == pytest.approx(0.01)
 
 
+def test_measure_now_callback():
+    calls = []
+    pub = TankPublisher("x", 40, "Gas", 11.0, service_factory=CbService, on_measure_now=lambda: calls.append(1))
+    pub.service.write("/Truma/MeasureNow", 1)
+    assert calls == [1]
+
+
+class CbService(FakeService):
+    def add_path(self, path, value, writeable=False, onchangecallback=None, **_):
+        super().add_path(path, value)
+        self.setdefault("_cb", {})[path] = onchangecallback
+
+    def write(self, path, value):
+        cb = self["_cb"].get(path)
+        if cb is None or cb(path, value):
+            self[path] = value
+
+
 def test_config_load(tmp_path):
     ini = tmp_path / "c.ini"
     ini.write_text(textwrap.dedent("""
         [general]
         lpg_density_kg_l = 0.53
-        [remote]
-        port = 19000
-        secret = abc
-        [local]
-        enabled = yes
+        [radio]
+        transport = hci
+        adapter_address = 00:1a:7d:da:71:13
+        scan_interval_ms = 200
+        scan_window_ms = 20
+        adv_log_path = /data/truma-lc/adv.jsonl
+        [schedule]
         interval_s = 900
         [bottle:links]
         address = aa:bb:cc:dd:ee:ff
         bottle_kg = 5
-        transport = auto
         [bottle:rechts]
         address = 11:22:33:44:55:66
-        transport = remote
     """))
     c = config.load(str(ini))
-    assert c.udp_port == 19000 and c.udp_secret == b"abc" and c.local_enabled
+    assert c.radio.transport == "hci" and c.radio.adapter_address == "00:1A:7D:DA:71:13"
+    assert c.radio.scan_interval_ms == 200 and c.radio.adv_log_path.endswith("adv.jsonl")
     assert c.etiquette.interval_s == 900 and c.lpg_density_kg_l == 0.53
     assert [b.id for b in c.bottles] == ["links", "rechts"]
     assert c.bottles[0].address == "AA:BB:CC:DD:EE:FF" and c.bottles[1].device_instance == 41
 
 
-def test_config_rejects_bad_transport(tmp_path):
+@pytest.mark.parametrize("radio", [
+    "transport = wifi",
+    "transport = hci",                                              # Adapter fehlt
+    "transport = bluez\nscan_interval_ms = 10\nscan_window_ms = 20",  # Fenster > Intervall
+])
+def test_config_rejects(tmp_path, radio):
     ini = tmp_path / "c.ini"
-    ini.write_text("[bottle:x]\naddress=aa:bb:cc:dd:ee:ff\ntransport=wifi\n")
+    ini.write_text(f"[radio]\n{radio}\n[bottle:x]\naddress=aa:bb:cc:dd:ee:ff\n")
     with pytest.raises(ValueError):
         config.load(str(ini))

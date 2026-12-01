@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Diagnosewerkzeug zur Verifikation der offenen Hypothesen (docs/VERIFIKATIONSPLAN.md).
+"""Diagnosewerkzeug (BlueZ- und direkter HCI-Modus) zur Verifikation der offenen Hypothesen (docs/VERIFIKATIONSPLAN.md).
 
 Läuft auf Venus OS oder jedem Linux mit BlueZ + dbus-python + PyGObject.
 
@@ -11,6 +11,16 @@ Läuft auf Venus OS oder jedem Linux mit BlueZ + dbus-python + PyGObject.
   python3 lc_probe.py gatt AA:BB:CC:DD:EE:FF [--no-trigger]
       Einmalige Verbindung: listet alle GATT-Charakteristiken mit Flags,
       liest lesbare Werte (hex), misst Dauer jeder Phase. Beantwortet H2/H4.
+
+  Direkter Weg über den eigenen Dongle (Dienst vorher stoppen:
+  svc -d /service/truma-lc-bridge):
+
+  python3 lc_probe.py adapters
+      Listet alle Bluetooth-Controller mit MAC und Bus (USB/UART).
+  python3 lc_probe.py hci-scan --dongle 00:1A:7D:DA:71:13 --seconds 600
+      Passiver Scan im exklusiven HCI User Channel (sieht, was der Dienst sieht).
+  python3 lc_probe.py hci-read --dongle 00:1A:7D:DA:71:13 AA:BB:CC:DD:EE:FF
+      Eine komplette Messung über den Mini-Stack mit Zeitmessung je Phase.
 
 Hinweis: Während `gatt` nicht gleichzeitig App oder iNet-X-Panel verbinden
 lassen – der Sensor akzeptiert nur eine Verbindung.
@@ -132,6 +142,84 @@ def cmd_gatt(args) -> None:
     print(f"Passwort (für H2 mehrfach vergleichen): {pw.hex()}")
 
 
+def _central(args):
+    from truma_lc.hci.linux import UserChannel, resolve_adapter
+    from truma_lc.hci.stack import Central
+
+    a = resolve_adapter(args.dongle, None, args.allow_non_usb)
+    print(f"Übernehme {a.name} ({a.address}, {a.bus}) exklusiv …", file=sys.stderr)
+    c = Central(UserChannel.open(a.index))
+    c.init()
+    return c
+
+
+def cmd_adapters(_args) -> None:
+    from truma_lc.hci.linux import list_adapters
+
+    for a in list_adapters():
+        print(f"hci{a.index}  {a.address}  Bus={a.bus:<5} up={a.up}")
+
+
+def cmd_hci_scan(args) -> None:
+    c = _central(args)
+    t0 = time.monotonic()
+
+    def on_adv(adv):
+        lc = protocol.looks_like_levelcontrol(adv.uuids, list(adv.manufacturer))
+        if lc or (args.address or "").upper() == adv.address:
+            print(f"{time.monotonic() - t0:7.1f}s {adv.address} typ={adv.address_type} evt={adv.event_type} "
+                  f"rssi={adv.rssi} name={protocol.friendly_name(adv.name)!r} data={adv.data.hex()}", flush=True)
+
+    c.on_advertisement = on_adv
+    c.start_scan(100, 100 if args.continuous else 30)
+    end = time.monotonic() + args.seconds
+    try:
+        while time.monotonic() < end:
+            c.pump(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        c.stop_scan()
+        c.t.close()
+
+
+def cmd_hci_read(args) -> None:
+    from truma_lc.protocol import TRIGGER_INIT, TRIGGER_MEASURE, UUID_MEASUREMENT, UUID_PASSWORD, UUID_TRIGGER
+
+    c = _central(args)
+    seen = {}
+    c.on_advertisement = lambda adv: adv.address == args.address.upper() and seen.setdefault("adv", adv)
+    c.start_scan(100, 100)
+    t = time.monotonic()
+    while "adv" not in seen and time.monotonic() - t < args.wait:
+        c.pump(0.5)
+    if "adv" not in seen:
+        sys.exit(f"Kein Advertisement von {args.address} in {args.wait}s")
+    adv = seen["adv"]
+    print(f"Advertisement nach {time.monotonic() - t:.1f}s, RSSI {adv.rssi}, Adresstyp {adv.address_type}")
+    c.stop_scan()
+    t = time.monotonic()
+    h = c.connect(adv.address, adv.address_type, 15)
+    print(f"verbunden nach {time.monotonic() - t:.1f}s")
+    try:
+        chars = c.discover_characteristics(h)
+        for uuid, vh in sorted(chars.items(), key=lambda kv: kv[1]):
+            print(f"  0x{vh:04X}  {uuid}")
+        pw = c.read(h, chars[UUID_PASSWORD])
+        if not args.no_trigger:
+            c.write_without_response(h, chars[UUID_TRIGGER], bytes([TRIGGER_INIT]))
+            c.wait(0.4)
+            c.write_without_response(h, chars[UUID_TRIGGER], bytes([TRIGGER_MEASURE]))
+            c.wait(3.0)
+        raw = c.read(h, chars[UUID_MEASUREMENT])
+        print(f"Passwort {pw.hex()}  Rohwert {raw.hex()}")
+        print(protocol.decode_measurement(pw, raw))
+        print(f"Gesamtdauer Verbindung: {time.monotonic() - t:.1f}s")
+    finally:
+        c.disconnect(h)
+        c.t.close()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--adapter", help="MAC des Bluetooth-Adapters (Default: erster)")
@@ -143,8 +231,22 @@ def main() -> None:
     g = sub.add_parser("gatt")
     g.add_argument("address")
     g.add_argument("--no-trigger", action="store_true")
+    sub.add_parser("adapters")
+    hs = sub.add_parser("hci-scan")
+    hs.add_argument("--dongle", required=True, help="MAC des eigenen USB-Dongles")
+    hs.add_argument("--seconds", type=int, default=600)
+    hs.add_argument("--continuous", action="store_true", help="100 %% Scan-Duty statt 30 %%")
+    hs.add_argument("--address")
+    hs.add_argument("--allow-non-usb", action="store_true")
+    hr = sub.add_parser("hci-read")
+    hr.add_argument("--dongle", required=True)
+    hr.add_argument("address")
+    hr.add_argument("--wait", type=int, default=600, help="max. Sekunden auf ein Advertisement warten")
+    hr.add_argument("--no-trigger", action="store_true")
+    hr.add_argument("--allow-non-usb", action="store_true")
     args = ap.parse_args()
-    {"scan": cmd_scan, "gatt": cmd_gatt}[args.cmd](args)
+    {"scan": cmd_scan, "gatt": cmd_gatt, "adapters": cmd_adapters,
+     "hci-scan": cmd_hci_scan, "hci-read": cmd_hci_read}[args.cmd](args)
 
 
 if __name__ == "__main__":

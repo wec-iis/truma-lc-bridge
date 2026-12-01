@@ -4,7 +4,6 @@ import random
 import pytest
 
 from truma_lc.etiquette import DeviceSchedule, EtiquetteConfig, radio_lock
-from truma_lc.ingest_udp import DatagramDecoder, IngestError, sign
 from truma_lc.state import StateStore
 
 
@@ -77,36 +76,3 @@ def test_state_roundtrip_and_no_rewrite(tmp_path):
     st.set_password("AA:BB:CC:DD:EE:FF", b"\x01\x02\x03\x04\x05")  # unverändert
     assert path.stat().st_mtime_ns == mtime
     assert StateStore(str(path)).get_password("AA:BB:CC:DD:EE:FF") == b"\x01\x02\x03\x04\x05"
-
-
-def _body(**kw):
-    msg = {"v": 1, "node": "gk", "boot": "b1", "seq": 1, "mac": "aa:bb:cc:dd:ee:ff",
-           "dec": bytes([64, 70, 0, 88, 12, 0, 0xC0]).hex(), "rssi": -70}
-    msg.update(kw)
-    return json.dumps(msg, separators=(",", ":")).encode()
-
-
-def test_udp_signed_ok():
-    d = DatagramDecoder(b"geheim")
-    rr = d.decode(sign(b"geheim", _body()))
-    assert rr.address == "AA:BB:CC:DD:EE:FF"
-    assert rr.reading.percent == 64 and rr.rssi == -70
-
-
-@pytest.mark.parametrize("dgram", [_body(), _body() + b"\n" + b"00" * 32])
-def test_udp_signature_required(dgram):
-    with pytest.raises(IngestError):
-        DatagramDecoder(b"geheim").decode(dgram)
-
-
-def test_udp_replay_rejected():
-    d = DatagramDecoder()
-    d.decode(_body(seq=5))
-    with pytest.raises(IngestError):
-        d.decode(_body(seq=5))
-    d.decode(_body(seq=1, boot="neu"))  # Neustart des Knotens = neue boot-ID
-
-
-def test_udp_implausible_rejected():
-    with pytest.raises(IngestError):
-        DatagramDecoder().decode(_body(dec=bytes([250, 0, 0, 0, 0]).hex()))
