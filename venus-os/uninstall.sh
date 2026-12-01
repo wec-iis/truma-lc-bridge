@@ -1,9 +1,17 @@
 #!/bin/sh
+# Entfernt den Dienst (Link + Boot-Hook). Beim Stoppen gibt der Kernel den
+# Dongle automatisch an BlueZ zurück (User-Channel-Socket wird geschlossen).
 set -eu
+DATA=${DATA:-/data}
+SERVICE=${SERVICE:-/service}
 NAME=truma-lc-bridge
-svc -d /service/$NAME 2>/dev/null || true
-rm -f /service/$NAME
-if [ -f /data/rc.local ]; then
-  sed -i "/# BEGIN $NAME/,/# END $NAME/d" /data/rc.local
+if command -v svc >/dev/null 2>&1 && [ -e "$SERVICE/$NAME" ]; then
+  svc -d "$SERVICE/$NAME" 2>/dev/null || true
+  svc -d "$SERVICE/$NAME/log" 2>/dev/null || true
+  sleep 2
 fi
-echo "Entfernt. Konfiguration und Zustand unter /data/truma-lc bleiben erhalten."
+rm -f "$SERVICE/$NAME"
+if [ -f "$DATA/rc.local" ]; then
+  sed -i "/# BEGIN $NAME/,/# END $NAME/d" "$DATA/rc.local"
+fi
+echo "Dienst entfernt. Konfiguration/Zustand unter $DATA/truma-lc und das Repo bleiben erhalten."

@@ -66,6 +66,8 @@ Fallback ohne zweiten Dongle: `transport = bluez` (gemeinsamer Adapter über blu
 
 ## Installation auf Venus OS
 
+**Vorher sichern, jederzeit zurückstellbar:** siehe [docs/RUECKBAU.md](docs/RUECKBAU.md) (`venus-os/backup.sh` / `venus-os/rollback.sh`).
+
 1. Repository auf den Pi kopieren:
 ```bash
 scp -r truma-lc-bridge root@venus.local:/data/
