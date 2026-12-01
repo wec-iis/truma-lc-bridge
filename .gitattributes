@@ -1,0 +1,3 @@
+# Venus OS (Linux) braucht LF – auch wenn unter Windows geklont wird
+* text=auto eol=lf
+*.png binary
