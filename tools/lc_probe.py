@@ -147,10 +147,21 @@ def cmd_gatt(args) -> None:
 
 
 def _central(args):
-    from truma_lc.hci.linux import UserChannel, resolve_adapter
+    from truma_lc.hci.linux import UserChannel, list_adapters, resolve_adapter
     from truma_lc.hci.stack import Central
 
-    a = resolve_adapter(args.dongle, None, args.allow_non_usb)
+    try:
+        a = resolve_adapter(args.dongle, None, args.allow_non_usb)
+    except (LookupError, PermissionError) as exc:
+        lines = [f"Abbruch: {exc}", "", "Vorhandene Bluetooth-Adapter:"]
+        adapters = list_adapters()
+        lines += [f"  hci{x.index}  {x.address}  Bus={x.bus}" for x in adapters] or ["  (keine)"]
+        if not any(x.bus == "USB" for x in adapters):
+            lines += ["", "Kein USB-Dongle erkannt. Prüfen: Dongle eingesteckt? `lsusb`,",
+                      "`dmesg | grep -i -E 'btusb|bluetooth|hci'`."]
+        else:
+            lines += ["", "Für --dongle die MAC des Adapters mit Bus=USB verwenden."]
+        sys.exit("\n".join(lines))
     print(f"Übernehme {a.name} ({a.address}, {a.bus}) exklusiv …", file=sys.stderr)
     c = Central(UserChannel.open(a.index))
     c.init()
