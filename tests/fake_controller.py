@@ -22,12 +22,14 @@ def _uuid_le(uuid: str) -> bytes:
 class FakeLevelControl:
     def __init__(self, address="C0:11:22:33:44:55", address_type=1, password=b"\x10\x20\x30\x40\x50",
                  plaintext=bytes([73, 81, 0, 95, 0xFD, 0, 0x80, 0]), connectable=True,
-                 peer_sends_mtu_and_param_update=True, fail_connect=False, extra_chars=0):
+                 peer_sends_mtu_and_param_update=True, fail_connect=False, extra_chars=0, silent=False):
         self.address, self.address_type = address, address_type
         self.password, self.plaintext = password, plaintext
         self.connectable = connectable
         self.peer_extra = peer_sends_mtu_and_param_update
         self.fail_connect = fail_connect
+        self.silent = silent  # sendet nie Advertisements (Funkstille)
+        self.scan_enable_count = 0
         self.out: deque[bytes] = deque()
         self.scan_enabled = False
         self.connected = False
@@ -61,7 +63,7 @@ class FakeLevelControl:
             self._on_l2cap(cid, l2[4:])
 
     def read(self, timeout: float):
-        if not self.out and self.scan_enabled and not self.connected:
+        if not self.out and self.scan_enabled and not self.connected and not self.silent:
             self._emit_adv()
         return self.out.popleft() if self.out else None
 
@@ -91,6 +93,12 @@ class FakeLevelControl:
         self._evt(s.EVT_LE_META, rep)
         self.adv_emitted += 1
 
+    def foreign_scan_disable(self) -> None:
+        """Simuliert dbus-ble-sensors: Raw-HCI 'LE Set Scan Enable = 0' auf unserem Dongle.
+        Der Kernel liefert die Antwort auch an unseren User-Channel-Socket aus."""
+        self.scan_enabled = False
+        self._cc(s.OP_LE_SET_SCAN_ENABLE)
+
     # ------------------------------------------------------------- Controller
     def _on_cmd(self, op: int, prm: bytes) -> None:
         if op == s.OP_LE_READ_BUFFER_SIZE:
@@ -99,6 +107,7 @@ class FakeLevelControl:
             self._cc(op, b"\x00" + s.addr_to_bytes("00:1A:7D:DA:71:13"))
         elif op == s.OP_LE_SET_SCAN_ENABLE:
             self.scan_enabled = bool(prm[0])
+            self.scan_enable_count += bool(prm[0])
             self._cc(op)
         elif op == s.OP_LE_CREATE_CONN:
             self._cs(op)

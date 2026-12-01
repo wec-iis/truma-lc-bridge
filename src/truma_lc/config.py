@@ -32,6 +32,8 @@ class RadioConfig:
     trigger_measurement: bool = True
     measure_wait_s: float = 3.0
     adv_log_path: Optional[str] = None
+    settle_s: float = 5.0
+    scan_watchdog_s: float = 120.0
 
 
 @dataclass
@@ -72,6 +74,8 @@ def load(path: str) -> AppConfig:
         rc.trigger_measurement = r.getboolean("trigger_measurement", rc.trigger_measurement)
         rc.measure_wait_s = r.getfloat("measure_wait_s", rc.measure_wait_s)
         rc.adv_log_path = (r.get("adv_log_path") or "").strip() or None
+        rc.settle_s = r.getfloat("settle_s", rc.settle_s)
+        rc.scan_watchdog_s = r.getfloat("scan_watchdog_s", rc.scan_watchdog_s)
         if rc.scan_window_ms > rc.scan_interval_ms:
             raise ValueError("[radio] scan_window_ms darf nicht größer als scan_interval_ms sein")
 

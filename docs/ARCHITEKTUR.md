@@ -23,7 +23,11 @@ flowchart LR
 - Onboard-WLAN und -Bluetooth teilen sich ein Funkteil (B2).
 
 **Entscheidung:**
-1. Ein USB-Dongle wird per `HCI_CHANNEL_USER` exklusiv an diesen Dienst gebunden. Der Linux-Kernel meldet ihn dann gegenüber bluetoothd als entfernt und verweigert weitere Bindungen. Damit ist der Dongle für BlueZ, `dbus-ble-sensors` und VenusOS_BLE **unsichtbar**.
+1. Ein USB-Dongle wird per `HCI_CHANNEL_USER` an diesen Dienst gebunden. Der Kernel meldet ihn gegenüber bluetoothd als entfernt: **BlueZ und VenusOS_BLE sehen ihn nicht mehr.** *Korrektur (Kernel-Quelle, ANALYSE B13):* Raw-HCI-Nutzer wie `dbus-ble-sensors` sperrt der User Channel **nicht** aus. Sie können weiter Scan-Kommandos an den Dongle schicken. Darum gilt zusätzlich:
+   - **Einschwingzeit** (`settle_s`, Default 5 s) nach dem Öffnen, danach `HCI_Reset` und eigene Konfiguration.
+   - **Fremdkommando-Erkennung:** Antworten auf Kommandos, die wir nicht gesendet haben, werden gezählt, geloggt und lösen ein Neusetzen des Scans aus.
+   - **Scan-Watchdog** (`scan_watchdog_s`): Bleibt jedes Advertisement aus, wird der Scan neu gesetzt.
+   - Vor jedem Verbindungsaufbau wird der Scan unbedingt abgeschaltet.
 2. Darauf läuft ein eigener minimaler BLE-Central-Stack in reinem Python (`truma_lc/hci/stack.py`): passiver Scan, LE-Verbindung, ATT-Discovery, Lesen und Write-Command. Er beantwortet MTU-, Parameter-Update- und Server-Anfragen des Sensors und lehnt Pairing ab.
 3. Der Dongle hängt an einem USB-Verlängerungskabel (z. B. 1–3 m) **nahe am Gaskasten und weg von der Pi-WLAN-Antenne**. Räumliche Trennung ist die einzige Maßnahme gegen die 2,4-GHz-Koexistenz, die ohne Zusatzelektronik wirkt.
 4. Ruuvi, SmartBatterySense und PhoenixLoader bleiben unverändert auf dem Onboard-Bluetooth.
@@ -42,6 +46,15 @@ flowchart LR
 - Onboard-Bluetooth abschalten: nimmt Ruuvi, PhoenixLoader und SmartBatterySense die Grundlage.
 - `bleak` oder `bumble`: Paketinstallation auf Venus nötig, und bleak bliebe an bluetoothd gebunden (also an die Konkurrenz).
 - ESP32-Funkknoten: durch Vorgabe ausgeschlossen.
+
+## ADR-007 – Adapterwahl ausschließlich per MAC, nie per hci-Nummer
+**Status:** angenommen
+**Kontext:** Beim Nutzer wurde der neue Dongle nach dem Reboot `hci0`. Der Kernel vergibt die Nummern nach Registrierungsreihenfolge (ANALYSE B12). VenusOS_BLE ist fest auf `hci0` verdrahtet (B11).
+**Entscheidung:** Die Reihenfolge wird **nicht** erzwungen. Udev-Regeln benennen hci-Geräte nicht um, und ein späteres Laden von btusb wäre auf Venus (schreibgeschütztes, bei Updates ersetztes Root-Dateisystem) fragil. Stattdessen wählt jeder Beteiligte per MAC:
+- truma-lc-bridge: `adapter_address` (Pflicht). Verweigert Nicht-USB-Adapter und wartet bzw. versucht es erneut, bis der Dongle erscheint.
+- VenusOS_BLE: Patch `contrib/venusos_ble/0001-adapter-by-mac.patch` (neue Option `adapter_address` = MAC des Onboard-Chips, wartet bis zu 120 s auf den Adapter). Ohne Option bleibt das Verhalten wie bisher.
+- dbus-ble-sensors: nutzt ohnehin alle Adapter, die BlueZ nicht exklusiv entzogen sind. Keine Änderung möglich oder nötig (siehe ADR-001 zu Fremdzugriffen).
+- Kontrolle nach jedem Reboot: `tools/lc_probe.py who`.
 
 ## ADR-002 – Venus-Dienst ohne Fremdpakete
 Laufzeit: Python-Standardbibliothek (inkl. `ctypes` für den User-Channel-`bind()`) plus das auf Venus vorhandene `dbus-python`, `gi` und `velib_python`. Kein `pip`/`opkg` beim Boot (vgl. B7). Installation unter `/data`, Boot-Hook in `/data/rc.local` (Muster aus VenusOS_BLE).

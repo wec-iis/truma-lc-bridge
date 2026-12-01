@@ -47,6 +47,11 @@ class WorkerConfig:
     measure_wait_s: float = 3.0
     adv_log_path: Optional[str] = None  # Rohdaten-Log für Hypothese H1
     reopen_delay_s: float = 30.0
+    # Nach dem Öffnen warten, bis dbus-ble-sensors seinen (vergeblichen) Zugriff
+    # auf den Dongle abgeschlossen hat; danach setzt HCI_Reset alles zurück.
+    settle_s: float = 5.0
+    # Kein einziges Advertisement (irgendeines Geräts) so lange -> Scan neu setzen
+    scan_watchdog_s: float = 120.0
 
 
 class HciWorker(threading.Thread):
@@ -82,6 +87,7 @@ class HciWorker(threading.Thread):
                 transport = self.factory()
                 central = Central(transport, self.clock)
                 central.on_advertisement = self._on_adv
+                central.drain(self.cfg.settle_s)
                 central.init()
                 log.info("Eigener BLE-Controller bereit (Adresse %s, ACL %d Byte)", central.address, central.acl_mtu)
                 self._loop(central)
@@ -99,14 +105,32 @@ class HciWorker(threading.Thread):
         self._loop(central, until=end)
 
     def _loop(self, central: Central, until: Optional[float] = None) -> None:
+        self._foreign_seen = central.foreign_commands
+        self.scan_restarts = getattr(self, "scan_restarts", 0)
         central.start_scan(self.cfg.scan_interval_ms, self.cfg.scan_window_ms, active=False)
         while not self._stop.is_set() and (until is None or self.clock() < until):
             central.pump(0.5)
+            self._guard_scan(central)
             for target in self.targets.values():
                 ok, _why = target.schedule.should_connect()
                 if ok and target.address_type is not None:
                     self._measure(central, target)
                     break
+
+    def _guard_scan(self, central: Central) -> None:
+        """Scan nach Fremdzugriff oder langer Funkstille neu setzen."""
+        reason = None
+        if central.foreign_commands > self._foreign_seen:
+            self._foreign_seen = central.foreign_commands
+            reason = (f"fremdes HCI-Kommando 0x{central.last_foreign_opcode:04X} auf dem Dongle "
+                      "(vermutlich dbus-ble-sensors per Raw-HCI)")
+        elif (central.last_advertisement_at is not None
+              and self.clock() - central.last_advertisement_at > self.cfg.scan_watchdog_s):
+            reason = f"seit {self.cfg.scan_watchdog_s:.0f}s kein Advertisement empfangen"
+        if reason:
+            log.warning("Scan wird neu gesetzt: %s", reason)
+            self.scan_restarts += 1
+            central.start_scan(self.cfg.scan_interval_ms, self.cfg.scan_window_ms, active=False, force=True)
 
     def _on_adv(self, adv: Advertisement) -> None:
         target = self.targets.get(adv.address)
@@ -132,7 +156,7 @@ class HciWorker(threading.Thread):
         handle = None
         t0 = self.clock()
         try:
-            central.stop_scan()
+            central.stop_scan(force=True)
             handle = central.connect(addr, target.address_type, self.cfg.connect_timeout_s)
             chars = central.discover_characteristics(handle)
             try:

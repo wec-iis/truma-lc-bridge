@@ -65,6 +65,7 @@ def test_hci_to_tank(monkeypatch, tmp_path):
     app = AppConfig(state_path=str(tmp_path / "state.json"), vedbus_path="")
     app.radio.adapter_address = "00:1A:7D:DA:71:13"
     app.radio.measure_wait_s = 0.2
+    app.radio.settle_s = 0.0
     app.bottles = [BottleConfig("links", fake.address, "Gas links", 11.0, 40)]
     svc = Service(app, transport_factory=lambda: fake)
     svc.start(run_loop=False)

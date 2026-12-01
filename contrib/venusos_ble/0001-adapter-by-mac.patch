@@ -1,0 +1,155 @@
+From 27f18151b7b920e8d4904dbd31b8034025ade229 Mon Sep 17 00:00:00 2001
+From: truma-lc-bridge <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 16:05:20 +0000
+Subject: [PATCH] Select Bluetooth adapter by MAC address instead of fixed hci0
+
+hciX indices are assigned by the kernel in registration order at boot
+(lowest free index), so a USB dongle can become hci0 before the onboard
+UART controller. With adapter_address set, the scanner resolves the BlueZ
+adapter path by MAC and waits for it to appear. Without it, behaviour is
+unchanged (/org/bluez/hci0).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ examples/config.venus.example.toml            |  3 ++
+ src/victron_ble_mqtt_gateway/__main__.py      |  7 +++-
+ src/victron_ble_mqtt_gateway/bluez_scanner.py | 42 ++++++++++++++++++-
+ src/victron_ble_mqtt_gateway/config.py        |  6 +++
+ 4 files changed, 55 insertions(+), 3 deletions(-)
+
+diff --git a/examples/config.venus.example.toml b/examples/config.venus.example.toml
+index 878a801..4e88d11 100644
+--- a/examples/config.venus.example.toml
++++ b/examples/config.venus.example.toml
+@@ -11,6 +11,9 @@ service_prefix = "com.victronenergy"
+ device_instance_start = 42
+ product_id = 65535
+ connected_timeout_seconds = 180
++# Optional: Adapter per MAC wählen statt fest hci0 (empfohlen bei mehreren Adaptern,
++# z. B. wenn ein zweiter USB-Dongle exklusiv von einem anderen Dienst genutzt wird).
++# adapter_address = "B8:27:EB:00:00:00"
+ 
+ # Battery monitor / SmartShunt / BMV-like monitor.
+ [[devices]]
+diff --git a/src/victron_ble_mqtt_gateway/__main__.py b/src/victron_ble_mqtt_gateway/__main__.py
+index 68675cc..429f633 100644
+--- a/src/victron_ble_mqtt_gateway/__main__.py
++++ b/src/victron_ble_mqtt_gateway/__main__.py
+@@ -30,7 +30,12 @@ async def run(config_path: Path) -> None:
+     if config.venus_dbus.enabled:
+         from .bluez_scanner import BluezVictronScanner
+ 
+-        scanner = BluezVictronScanner(config.devices, bridge)
++        scanner = BluezVictronScanner(
++            config.devices,
++            bridge,
++            adapter_address=config.venus_dbus.adapter_address or None,
++            adapter_wait_seconds=config.venus_dbus.adapter_wait_seconds,
++        )
+     else:
+         from bleak.exc import BleakBluetoothNotAvailableError
+         from .scanner import VictronMqttScanner
+diff --git a/src/victron_ble_mqtt_gateway/bluez_scanner.py b/src/victron_ble_mqtt_gateway/bluez_scanner.py
+index e701f29..361dd11 100644
+--- a/src/victron_ble_mqtt_gateway/bluez_scanner.py
++++ b/src/victron_ble_mqtt_gateway/bluez_scanner.py
+@@ -2,7 +2,8 @@ from __future__ import annotations
+ 
+ import json
+ import logging
+-from typing import Any
++import time
++from typing import Any, Optional
+ 
+ import dbus
+ from dbus.mainloop.glib import DBusGMainLoop
+@@ -24,10 +25,19 @@ VICTRON_COMPANY_ID = 0x02E1
+ 
+ 
+ class BluezVictronScanner:
+-    def __init__(self, devices: list[DeviceConfig], bridge: MultiBridge, adapter_path: str = "/org/bluez/hci0") -> None:
++    def __init__(
++        self,
++        devices: list[DeviceConfig],
++        bridge: MultiBridge,
++        adapter_path: str = "/org/bluez/hci0",
++        adapter_address: Optional[str] = None,
++        adapter_wait_seconds: int = 120,
++    ) -> None:
+         self.devices = {device.normalized_address: device for device in devices}
+         self.bridge = bridge
+         self.adapter_path = adapter_path
++        self.adapter_address = adapter_address
++        self.adapter_wait_seconds = adapter_wait_seconds
+         self.bus: Any = None
+         self.adapter: Any = None
+         self.mainloop: Any = None
+@@ -37,6 +47,8 @@ class BluezVictronScanner:
+     async def start(self) -> None:
+         DBusGMainLoop(set_as_default=True)
+         self.bus = dbus.SystemBus()
++        if self.adapter_address:
++            self.adapter_path = self._wait_for_adapter(self.adapter_address)
+         self.adapter = dbus.Interface(self.bus.get_object(BLUEZ, self.adapter_path), ADAPTER_IFACE)
+ 
+         self.bus.add_signal_receiver(
+@@ -83,6 +95,22 @@ class BluezVictronScanner:
+             self.mainloop.quit()
+ 
+ 
++    def _wait_for_adapter(self, address: str) -> str:
++        deadline = time.monotonic() + max(0, self.adapter_wait_seconds)
++        while True:
++            try:
++                manager = dbus.Interface(self.bus.get_object(BLUEZ, "/"), OBJECT_MANAGER_IFACE)
++                path = find_adapter_path(manager.GetManagedObjects(), address)
++            except Exception as exc:
++                logger.debug("BlueZ not ready yet: %s", exc)
++                path = None
++            if path:
++                logger.info("Using Bluetooth adapter %s (%s)", path, address)
++                return path
++            if time.monotonic() >= deadline:
++                raise RuntimeError(f"Bluetooth adapter {address} not found in BlueZ")
++            time.sleep(2)
++
+     def _scan_existing_bluez_devices(self) -> None:
+         if self.bus is None:
+             return
+@@ -161,6 +189,16 @@ class BluezVictronScanner:
+         return self._known_devices[normalized]
+ 
+ 
++def find_adapter_path(objects: dict[Any, Any], address: str) -> Optional[str]:
++    """Return the BlueZ object path of the adapter with the given MAC, if present."""
++    wanted = normalize_ble_address(address)
++    for path, interfaces in objects.items():
++        props = interfaces.get(ADAPTER_IFACE)
++        if props is not None and normalize_ble_address(str(props.get("Address", ""))) == wanted:
++            return str(path)
++    return None
++
++
+ def _address_from_props_or_path(props: dict[str, Any], path: str) -> str | None:
+     address = props.get("Address")
+     if address:
+diff --git a/src/victron_ble_mqtt_gateway/config.py b/src/victron_ble_mqtt_gateway/config.py
+index fcc99b2..cb27663 100644
+--- a/src/victron_ble_mqtt_gateway/config.py
++++ b/src/victron_ble_mqtt_gateway/config.py
+@@ -43,6 +43,12 @@ class VenusDbusConfig:
+     device_instance_start: int = 42
+     product_id: int = 0xFFFF
+     connected_timeout_seconds: int = 180
++    # MAC des Bluetooth-Adapters, den der Scanner nutzen soll. Leer = /org/bluez/hci0
++    # (bisheriges Verhalten). hciX-Nummern sind nicht stabil: Sie vergibt der Kernel
++    # beim Booten in Registrierungsreihenfolge (USB-Dongle vs. Onboard-UART).
++    adapter_address: str = ""
++    # So lange auf den Adapter warten (z. B. Onboard-UART erscheint nach USB)
++    adapter_wait_seconds: int = 120
+ 
+ 
+ @dataclass(frozen=True)
+-- 
+2.43.0
+

@@ -152,10 +152,36 @@ class Central:
         self.acl_mtu = 27
         self.address: Optional[str] = None
         self.scanning = False
+        # Fremdzugriff-Erkennung: Der User Channel sperrt BlueZ aus, aber NICHT
+        # Raw-HCI-Sockets (z. B. dbus-ble-sensors). Deren Kommandos erreichen den
+        # Controller; ihre Antworten sehen wir als unerwartete Command-Complete.
+        self._sent: dict[int, int] = {}
+        self.foreign_commands = 0
+        self.last_foreign_opcode: Optional[int] = None
+        self.on_foreign_command: Optional[Callable[[int], None]] = None
+        self.last_advertisement_at: Optional[float] = None
 
     # ------------------------------------------------------------ low level
     def _send_cmd(self, opcode: int, params: bytes = b"") -> None:
+        self._sent[opcode] = self._sent.get(opcode, 0) + 1
         self.t.write(struct.pack("<BHB", PKT_CMD, opcode, len(params)) + params)
+
+    def _cmd_result(self, opcode: int, ret: bytes) -> None:
+        if self._sent.get(opcode, 0) > 0:
+            self._sent[opcode] -= 1
+            self._cmd[opcode] = ret
+            return
+        self.foreign_commands += 1
+        self.last_foreign_opcode = opcode
+        log.debug("Antwort auf fremdes HCI-Kommando 0x%04X", opcode)
+        if self.on_foreign_command:
+            self.on_foreign_command(opcode)
+
+    def drain(self, seconds: float) -> None:
+        """Eingehende Pakete eine Zeit lang verarbeiten/verwerfen (Einschwingen nach dem Öffnen)."""
+        end = self.clock() + seconds
+        while self.clock() < end:
+            self.pump(min(0.2, end - self.clock()))
 
     def command(self, opcode: int, params: bytes = b"", timeout: float = 3.0, check: bool = True) -> bytes:
         """Sendet ein HCI-Kommando, liefert Rückgabeparameter (CC) bzw. Status-Byte (CS)."""
@@ -187,9 +213,13 @@ class Central:
         code, plen = b[0], b[1]
         p = b[2:2 + plen]
         if code == EVT_CMD_COMPLETE and len(p) >= 3:
-            self._cmd[struct.unpack_from("<H", p, 1)[0]] = bytes(p[3:])
+            opcode = struct.unpack_from("<H", p, 1)[0]
+            if opcode:  # 0x0000 = reine Flusskontroll-Meldung
+                self._cmd_result(opcode, bytes(p[3:]))
         elif code == EVT_CMD_STATUS and len(p) >= 4:
-            self._cmd[struct.unpack_from("<H", p, 2)[0]] = bytes(p[0:1])
+            opcode = struct.unpack_from("<H", p, 2)[0]
+            if opcode:
+                self._cmd_result(opcode, bytes(p[0:1]))
         elif code == EVT_DISCONN_COMPLETE and len(p) >= 4:
             handle = struct.unpack_from("<H", p, 1)[0] & 0x0FFF
             self._disconnected.add(handle)
@@ -219,6 +249,7 @@ class Central:
                 return
             rssi = struct.unpack_from("<b", p, rssi_i)[0]
             i = rssi_i + 1
+            self.last_advertisement_at = self.clock()
             if self.on_advertisement:
                 self.on_advertisement(parse_ad(Advertisement(addr, atype, evt_type, rssi, data)))
 
@@ -294,6 +325,7 @@ class Central:
 
     # ------------------------------------------------------------ controller
     def init(self) -> None:
+        self._sent.clear()
         self.command(OP_RESET, timeout=5)
         self.command(OP_SET_EVENT_MASK, struct.pack("<Q", 0x20001FFFFFFFFFFF))
         self.command(OP_LE_SET_EVENT_MASK, struct.pack("<Q", 0x1F))
@@ -306,16 +338,22 @@ class Central:
         ret = self.command(OP_READ_BD_ADDR)
         self.address = bytes_to_addr(ret[1:7]) if len(ret) >= 7 else None
 
-    def start_scan(self, interval_ms: float = 100.0, window_ms: float = 30.0, active: bool = False) -> None:
-        if self.scanning:
+    def start_scan(self, interval_ms: float = 100.0, window_ms: float = 30.0, active: bool = False,
+                   force: bool = False) -> None:
+        """force=True setzt den Scan neu, auch wenn wir ihn für aktiv halten
+        (ein Fremdzugriff kann ihn umkonfiguriert oder abgeschaltet haben)."""
+        if self.scanning and not force:
             return
+        if force:
+            self.command(OP_LE_SET_SCAN_ENABLE, bytes([0, 0]), check=False)  # 0x0C "disallowed" ist ok
         iv, win = int(interval_ms / 0.625), int(window_ms / 0.625)
         self.command(OP_LE_SET_SCAN_PARAMS, struct.pack("<BHHBB", 1 if active else 0, iv, win, 0, 0))
         self.command(OP_LE_SET_SCAN_ENABLE, bytes([1, 0]))
         self.scanning = True
+        self.last_advertisement_at = self.clock()
 
-    def stop_scan(self) -> None:
-        if not self.scanning:
+    def stop_scan(self, force: bool = False) -> None:
+        if not self.scanning and not force:
             return
         self.command(OP_LE_SET_SCAN_ENABLE, bytes([0, 0]), check=False)
         self.scanning = False

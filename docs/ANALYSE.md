@@ -79,6 +79,18 @@ Keine feste Hersteller-ID 0x5000 mehr, „erste Bytes ändern sich mit jedem Pak
 ### B11 – VenusOS_BLE ist fest auf `hci0` verdrahtet  *(belegt, Code Q2)*
 `BluezVictronScanner(..., adapter_path="/org/bluez/hci0")` wird ohne Konfigurationsmöglichkeit erzeugt (`__main__.py`). *Abgeleitet:* Wird der neue USB-Dongle beim Booten zu `hci0` und der Onboard-Chip zu `hci1`, würde VenusOS_BLE den (dann exklusiv belegten) Dongle ansprechen. Prüfung mit `tools/lc_probe.py adapters` (siehe H10).
 
+### B12 – hci-Nummern sind Registrierungsreihenfolge, nicht Hardware  *(belegt, Kernel-Quelle)*
+`hci_register_dev()` vergibt die Nummer mit `ida_alloc_max(&hci_index_ida, …)`, also die **niedrigste freie** ([net/bluetooth/hci_core.c, rpi-6.6.y](https://github.com/raspberrypi/linux/blob/rpi-6.6.y/net/bluetooth/hci_core.c)). Welcher Controller `hci0` wird, hängt davon ab, wessen Treiber sich beim Booten zuerst registriert: der USB-Dongle (btusb) oder der Onboard-Chip am UART. Beim Nutzer wurde der Dongle beim ersten Test `hci0` (Beobachtung 2026-12-01). *Abgeleitet:* Die Reihenfolge ist ein Wettlauf und nicht garantiert reproduzierbar. Venus OS legt sie nach den gesichteten Quellen nicht fest.
+
+### B13 – Der HCI User Channel sperrt BlueZ aus, aber nicht Raw-HCI  *(belegt, Kernel-Quelle; Korrektur einer früheren Annahme)*
+- Beim Binden im User Channel ruft der Kernel `mgmt_index_removed()` auf: Für bluetoothd verschwindet der Adapter ([hci_sock.c](https://github.com/raspberrypi/linux/blob/rpi-6.6.y/net/bluetooth/hci_sock.c), `hci_sock_bind`, Fall `HCI_CHANNEL_USER`).
+- Ein **Raw**-Bind auf denselben Adapter wird nicht verhindert. `HCIGETDEVLIST` listet ihn weiter. `HCIDEVUP` liefert `-EALREADY` (`hci_dev_open_sync`, [hci_sync.c](https://github.com/raspberrypi/linux/blob/rpi-6.6.y/net/bluetooth/hci_sync.c)), und genau das akzeptiert `dbus-ble-sensors` als Erfolg (`ble-scan.c`: `if (err && errno != EALREADY)`).
+- Kommandos über den Raw-Socket landen in der Kommandowarteschlange des Controllers. Ereignisse gehen bei gesetztem `promisc` auch an Raw-Sockets (`hci_rx_work`).
+- *Abgeleitet:* `dbus-ble-sensors` kann nach dem `INDEX_REMOVED`-Ereignis den Dongle neu öffnen und Scan-Kommandos absetzen, die unseren Scan umstellen oder abschalten. Da der Kernel im User Channel keine Kommando-Antworten verarbeitet, ist ein Kernel-Log-Eintrag „command … tx timeout“ zu erwarten. Gegenmaßnahmen siehe ADR-001.
+
+### B14 – Woher die Adapterliste in der GUI kommt  *(belegt, Code)*
+Die GUI-Seite „Bluetooth-Sensoren“ (`gui-v2`, `pages/settings/PageSettingsBleSensors.qml`) liest `…/Interfaces` des Dienstes vom Typ `ble`. Dieser Dienst ist `com.victronenergy.ble` = `dbus-ble-sensors` (`task.c`), der dort jeden Adapter einträgt, den er geöffnet hat (`ble-dbus.c`: `Interfaces/<hciX>/Address`). **Beide angezeigten Adressen bedeuten: dbus-ble-sensors scannt auf beiden.** Über BlueZ-Nutzer wie VenusOS_BLE sagt diese Liste nichts aus.
+
 ## 3. Schlussfolgerungen für das Neudesign
 Vorgabe: **direkte BLE-Verbindung vom Venus-Pi, ohne ESP32.**
 
@@ -86,4 +98,6 @@ Vorgabe: **direkte BLE-Verbindung vom Venus-Pi, ohne ESP32.**
 2. **Räumliche Trennung** vom Pi-WLAN per USB-Verlängerung zum Gaskasten mildert B2 und verbessert die Reichweite (B9: ca. 10 m laut Anleitung, Gaskasten oft metallisch).
 3. **Etikette** statt Dauerfeuer: verbinden nur nach frischem, verbindbarem Advertisement, mit Backoff und Budget (ADR-003).
 4. **Venus-Integration ohne Zusatzpakete** (ADR-002) und als nativer LPG-Tank (ADR-005).
-5. **Messbar machen statt raten:** `tools/lc_probe.py` (BlueZ- und HCI-Modus) und `tools/venus_bt_diag.sh` → VERIFIKATIONSPLAN.
+5. **Nie auf hci-Nummern verlassen** (B12): alle Beteiligten wählen ihren Adapter per MAC. truma-lc-bridge tut das, für VenusOS_BLE liegt ein Patch bei (`contrib/venusos_ble/`).
+6. **Fremdzugriffe aushalten** (B13): Einschwingzeit, Erkennung fremder Kommandos, Scan-Watchdog.
+7. **Messbar machen statt raten:** `tools/lc_probe.py` (BlueZ- und HCI-Modus) und `tools/venus_bt_diag.sh` → VERIFIKATIONSPLAN.

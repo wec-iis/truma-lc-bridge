@@ -25,7 +25,8 @@ truma-lc-bridge nimmt sich deshalb **einen eigenen USB-Dongle exklusiv** (Linux 
 | Komponente | Bluetooth-Hardware |
 |------------|--------------------|
 | truma-lc-bridge | eigener USB-Dongle, am Verlängerungskabel Richtung Gaskasten |
-| dbus-ble-sensors (Ruuvi), VenusOS_BLE (SmartBatterySense, PhoenixLoader) | unverändert Onboard-Bluetooth |
+| VenusOS_BLE (SmartBatterySense, PhoenixLoader) | Onboard-Bluetooth (mit Patch per MAC festgelegt) |
+| dbus-ble-sensors (Ruuvi) | Onboard-Bluetooth; greift per Raw-HCI ggf. zusätzlich auf den Dongle zu (wird erkannt und abgefangen) |
 
 Fallback ohne zweiten Dongle: `transport = bluez` (gemeinsamer Adapter über bluetoothd, mit Funk-Etikette).
 
@@ -42,7 +43,8 @@ Fallback ohne zweiten Dongle: `transport = bluez` (gemeinsamer Adapter über blu
 | Temperatur < 0 °C | als 246–255 °C | vorzeichenbehaftet (Hypothese H3, prüfbar) |
 | Veraltete Werte | bleiben stillschweigend stehen | `/Status`, `/Connected`, `/Truma/AgeSeconds` |
 | Messung auf Abruf | HA-Button | D-Bus `/Truma/MeasureNow` (GUI, Node-RED, MQTT) |
-| Diagnose | – | `tools/lc_probe.py` (adapters, hci-scan, hci-read, BlueZ-Modi), `tools/venus_bt_diag.sh` |
+| Diagnose | – | `tools/lc_probe.py` (who, adapters, hci-scan, hci-read, BlueZ-Modi), `tools/venus_bt_diag.sh` |
+| Mehrere Adapter | – | Auswahl per MAC, Fremdzugriffs-Erkennung, Scan-Watchdog |
 
 ## Status
 
@@ -52,6 +54,8 @@ Fallback ohne zweiten Dongle: `transport = bluez` (gemeinsamer Adapter über blu
 | Mini-BLE-Stack + Worker | Tests gegen einen **simulierten** Controller mit LevelControl-Verhalten: Scan, Verbinden, mehrstufige GATT-Discovery, Trigger, Lesen, Schlüssel-Erneuerung, Backoff, Antworten auf Sensor-Anfragen (MTU, Parameter-Update, Server-Discovery) |
 | Dienst gesamt | Smoke-Test Controller → Worker → Tankdienst → Zustandsdatei mit simuliertem D-Bus |
 | Kernel-Anbindung (`hci/linux.py`) | Strukturgröße und ioctl-Nummern gegen Kernel-Header geprüft; **nicht auf Venus-Hardware getestet** (H8) |
+| Robustheit gegen Fremdzugriff | Einschwingzeit, Fremdkommando-Erkennung und Scan-Watchdog, gegen simulierten Raw-HCI-Zugriff getestet (H12) |
+| VenusOS_BLE-Patch | Adapterauflösung und Konfiguration offline geprüft; nicht auf Venus getestet |
 | Protokoll selbst | Kenntnisstand nur aus dem Vorbild, nicht unabhängig an Hardware verifiziert |
 
 ## Hardware
@@ -66,7 +70,7 @@ Fallback ohne zweiten Dongle: `transport = bluez` (gemeinsamer Adapter über blu
 ```bash
 scp -r truma-lc-bridge root@venus.local:/data/
 ```
-2. Dongle-MAC ermitteln (Bus `USB`):
+2. Dongle-MAC (Bus `USB`) und Onboard-MAC (Bus `UART`) ermitteln:
 ```bash
 ssh root@venus.local python3 /data/truma-lc-bridge/tools/lc_probe.py adapters
 ```
@@ -90,7 +94,31 @@ ssh root@venus.local svc -t /service/truma-lc-bridge
 ssh root@venus.local "dbus -y | grep truma_lc; tail -n 30 /var/log/truma-lc-bridge/current"
 ```
 
-**Wichtig (H10):** VenusOS_BLE spricht fest `hci0` an. Zeigt `adapters`, dass der Onboard-Chip (Bus `UART`) nicht `hci0` ist, muss dort der Adapterpfad angepasst werden.
+### Mehrere Bluetooth-Adapter: hci-Nummern sind nicht stabil
+
+Der Kernel vergibt `hci0`, `hci1` … in der Reihenfolge, in der sich die Controller beim
+Booten anmelden. USB-Dongle und Onboard-Chip liefern sich dabei einen Wettlauf, deshalb kann der Dongle `hci0` werden
+([Kernel-Quelle](https://github.com/raspberrypi/linux/blob/rpi-6.6.y/net/bluetooth/hci_core.c), `hci_register_dev`).
+Statt die Reihenfolge zu erzwingen, wählt hier **jeder per MAC-Adresse**:
+
+| Komponente | Adapterwahl | Handlungsbedarf |
+|------------|-------------|-----------------|
+| truma-lc-bridge | `adapter_address` = MAC des Dongles | keiner |
+| VenusOS_BLE | im Original fest `hci0` | Patch `contrib/venusos_ble/0001-adapter-by-mac.patch` einspielen, `adapter_address` = **MAC des Onboard-Chips** |
+| dbus-ble-sensors (Ruuvi) | nimmt **alle** Adapter, die es öffnen kann; die Liste in der GUI („Bluetooth-Sensoren“) zeigt genau diese | keiner (Fremdzugriffe auf den Dongle fängt truma-lc-bridge ab, ANALYSE B13) |
+
+Patch für VenusOS_BLE einspielen (Pfad laut dessen README):
+```bash
+cd /data/victron-ble-dbus && patch -p1 < /data/truma-lc-bridge/contrib/venusos_ble/0001-adapter-by-mac.patch
+```
+Danach in `/data/victron-ble-dbus/config.toml` unter `[venus_dbus]` `adapter_address = "<ONBOARD-MAC>"` eintragen und den Dienst neu starten:
+```bash
+svc -t /service/victron-ble-dbus
+```
+Kontrolle nach **jedem** Reboot:
+```bash
+python3 /data/truma-lc-bridge/tools/lc_probe.py who
+```
 
 Die App oder ein iNet-X-Panel dürfen nicht gleichzeitig verbunden sein, denn der Sensor erlaubt nur eine Verbindung.
 

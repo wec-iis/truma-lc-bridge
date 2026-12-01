@@ -90,6 +90,7 @@ class Service:
             scan_interval_ms=rc.scan_interval_ms, scan_window_ms=rc.scan_window_ms,
             connect_timeout_s=rc.connect_timeout_s, trigger_measurement=rc.trigger_measurement,
             measure_wait_s=rc.measure_wait_s, adv_log_path=rc.adv_log_path,
+            settle_s=rc.settle_s, scan_watchdog_s=rc.scan_watchdog_s,
         )
         targets = [Target(addr, b.schedule) for addr, b in self.bottles.items()]
         self.worker = HciWorker(

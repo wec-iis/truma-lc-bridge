@@ -138,3 +138,30 @@ def test_worker_backoff_on_failure():
     w.run_once(c, max_seconds=120)
     assert len(failures) == 1 and not results  # danach 600 s Backoff
     assert sched.failures == 1
+
+
+def test_foreign_command_detected_and_scan_reasserted():
+    w, c, fake, sched, results, failures, _ = _worker(fake_kw={"connectable": False})
+    w.run_once(c, max_seconds=5)
+    assert fake.scan_enabled and c.foreign_commands == 0
+    fake.foreign_scan_disable()
+    w.run_once(c, max_seconds=5)
+    assert c.foreign_commands == 1 and c.last_foreign_opcode == s.OP_LE_SET_SCAN_ENABLE
+    assert fake.scan_enabled, "Scan muss nach Fremdzugriff wieder aktiv sein"
+    assert w.scan_restarts == 1
+
+
+def test_own_commands_are_not_foreign():
+    fake, c, _ = make()
+    c.init()
+    c.start_scan()
+    c.stop_scan(force=True)
+    c.start_scan(force=True)
+    assert c.foreign_commands == 0
+
+
+def test_scan_watchdog_on_radio_silence():
+    w, c, fake, *_ = _worker(fake_kw={"silent": True})
+    w.cfg.scan_watchdog_s = 60
+    w.run_once(c, max_seconds=200)
+    assert w.scan_restarts >= 2 and fake.scan_enable_count >= 3

@@ -17,6 +17,10 @@ Läuft auf Venus OS oder jedem Linux mit BlueZ + dbus-python + PyGObject.
 
   python3 lc_probe.py adapters
       Listet alle Bluetooth-Controller mit MAC und Bus (USB/UART).
+  python3 lc_probe.py who [--config /data/truma-lc/truma-lc.ini]
+      Wer nutzt welchen Adapter? hci-Nummer, MAC, Bus, BlueZ (Powered/
+      Discovering), dbus-ble-sensors (GUI-Liste), truma-lc-bridge-Dongle,
+      Kernel-Hinweise auf Fremdzugriffe. Nach jedem Reboot ausführen.
   python3 lc_probe.py hci-scan --dongle 00:1A:7D:DA:71:13 --seconds 600
       Passiver Scan im exklusiven HCI User Channel (sieht, was der Dienst sieht).
   python3 lc_probe.py hci-read --dongle 00:1A:7D:DA:71:13 AA:BB:CC:DD:EE:FF
@@ -160,6 +164,69 @@ def cmd_adapters(_args) -> None:
         print(f"hci{a.index}  {a.address}  Bus={a.bus:<5} up={a.up}")
 
 
+def cmd_who(args) -> None:
+    import subprocess
+
+    from truma_lc.hci.linux import list_adapters
+
+    dongle = None
+    if args.config and os.path.exists(args.config):
+        try:
+            from truma_lc.config import load
+
+            dongle = (load(args.config).radio.adapter_address or "").upper() or None
+        except Exception as exc:  # noqa: BLE001
+            print(f"Konfiguration nicht lesbar: {exc}", file=sys.stderr)
+
+    bluez, ble_ifaces = {}, {}
+    try:
+        import dbus
+
+        bus = dbus.SystemBus()
+        objs = dbus.Interface(bus.get_object(BLUEZ, "/"), OM_IFACE).GetManagedObjects()
+        for path, ifaces in objs.items():
+            a = ifaces.get(ADAPTER_IFACE)
+            if a is not None:
+                bluez[str(a.get("Address", "")).upper()] = (str(path), bool(a.get("Powered")), bool(a.get("Discovering")))
+    except Exception as exc:  # noqa: BLE001
+        print(f"BlueZ nicht abfragbar: {exc}", file=sys.stderr)
+    try:
+        import dbus
+
+        val = dbus.SystemBus().get_object("com.victronenergy.ble", "/Interfaces").GetValue()
+        # Erwartet: {"hci0": {"Address": "..."}, ...} bzw. {"hci0/Address": "..."}
+        for k, v in dict(val).items():
+            name = str(k).split("/")[0]
+            addr = v.get("Address") if hasattr(v, "get") else v
+            ble_ifaces[str(addr).upper()] = name
+    except Exception as exc:  # noqa: BLE001
+        print(f"dbus-ble-sensors (com.victronenergy.ble) nicht abfragbar: {exc}", file=sys.stderr)
+
+    print(f"{'hci':<5} {'MAC':<17} {'Bus':<5} {'up':<5} {'BlueZ':<28} {'dbus-ble-sensors':<17} Rolle")
+    for a in list_adapters():
+        bz = bluez.get(a.address)
+        bz_txt = "-" if bz is None else f"{bz[0].rsplit('/', 1)[-1]} pow={int(bz[1])} disc={int(bz[2])}"
+        role = []
+        if dongle and a.address == dongle:
+            role.append("truma-lc-bridge (exklusiv erwartet)")
+            if bz is not None:
+                role.append("WARNUNG: noch in BlueZ sichtbar -> Dienst läuft nicht/hat ihn nicht übernommen")
+        if a.bus == "UART":
+            role.append("Onboard")
+        if a.index == 0:
+            role.append("<- VenusOS_BLE ohne adapter_address nutzt hci0")
+        print(f"hci{a.index:<2} {a.address:<17} {a.bus:<5} {str(a.up):<5} {bz_txt:<28} "
+              f"{ble_ifaces.get(a.address, '-'):<17} {'; '.join(role)}")
+    try:
+        log = subprocess.run(["dmesg"], capture_output=True, text=True, timeout=10).stdout
+        hits = [ln for ln in log.splitlines() if "tx timeout" in ln and "hci" in ln]
+        if hits:
+            print("\nKernel meldet Kommando-Timeouts (Hinweis auf Raw-HCI-Fremdzugriff auf einen User-Channel-Dongle):")
+            print("\n".join(hits[-5:]))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def cmd_hci_scan(args) -> None:
     c = _central(args)
     t0 = time.monotonic()
@@ -232,6 +299,8 @@ def main() -> None:
     g.add_argument("address")
     g.add_argument("--no-trigger", action="store_true")
     sub.add_parser("adapters")
+    w = sub.add_parser("who")
+    w.add_argument("--config", default="/data/truma-lc/truma-lc.ini")
     hs = sub.add_parser("hci-scan")
     hs.add_argument("--dongle", required=True, help="MAC des eigenen USB-Dongles")
     hs.add_argument("--seconds", type=int, default=600)
@@ -245,7 +314,7 @@ def main() -> None:
     hr.add_argument("--no-trigger", action="store_true")
     hr.add_argument("--allow-non-usb", action="store_true")
     args = ap.parse_args()
-    {"scan": cmd_scan, "gatt": cmd_gatt, "adapters": cmd_adapters,
+    {"scan": cmd_scan, "gatt": cmd_gatt, "adapters": cmd_adapters, "who": cmd_who,
      "hci-scan": cmd_hci_scan, "hci-read": cmd_hci_read}[args.cmd](args)
 
 
