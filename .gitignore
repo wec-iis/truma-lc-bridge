@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+firmware/esphome/secrets.yaml
+firmware/esphome/.esphome/

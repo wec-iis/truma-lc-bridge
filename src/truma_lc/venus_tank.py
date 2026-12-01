@@ -1,0 +1,119 @@
+"""Abbildung einer LevelControl auf einen nativen Venus-Tankdienst.
+
+Pfade nach victronenergy/venus Wiki "dbus" (Abschnitt "Tank levels"):
+/Level (0..100 %), /Remaining (m³), /Capacity (m³), /FluidType (8 = LPG),
+/Status (0=Ok, 1=Disconnected, ...), /Temperature.
+Zusätzliche, nicht standardisierte Pfade liegen unter /Truma/*.
+
+Umrechnung kg -> m³ (Venus erwartet Volumen): über die Flüssigdichte von
+Flüssiggas. Default 0,51 kg/L ist eine ANNAHME (Größenordnung Propan bei
+~15 °C); für Butan-Gemische höher. Konfigurierbar über `lpg_density_kg_l`.
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+import time
+from typing import Any, Optional
+
+from .protocol import Reading
+
+log = logging.getLogger(__name__)
+
+FLUID_TYPE_LPG = 8
+STATUS_OK = 0
+STATUS_DISCONNECTED = 1
+
+
+def kg_to_m3(kg: float, density_kg_l: float) -> float:
+    return kg / density_kg_l / 1000.0
+
+
+class TankPublisher:
+    def __init__(
+        self,
+        service_suffix: str,
+        device_instance: int,
+        name: str,
+        bottle_kg: float,
+        lpg_density_kg_l: float = 0.51,
+        stale_after_s: float = 5400.0,
+        vedbus_path: str = "/opt/victronenergy/dbus-systemcalc-py/ext/velib_python",
+        service_factory: Optional[Any] = None,
+        clock=time.monotonic,
+    ) -> None:
+        self.density = lpg_density_kg_l
+        self.stale_after_s = stale_after_s
+        self.clock = clock
+        self._last_update: Optional[float] = None
+        self.service = (service_factory or self._venus_service)(
+            f"com.victronenergy.tank.truma_lc_{service_suffix}", vedbus_path
+        )
+        s = self.service
+        s.add_path("/Mgmt/ProcessName", "truma-lc-bridge")
+        s.add_path("/Mgmt/ProcessVersion", _version())
+        s.add_path("/Mgmt/Connection", "Bluetooth LE (Truma LevelControl)")
+        s.add_path("/DeviceInstance", int(device_instance))
+        s.add_path("/ProductId", 0xFFFF)  # keine offizielle Victron-ProductId
+        s.add_path("/ProductName", "Truma LevelControl")
+        s.add_path("/CustomName", name, writeable=True)
+        s.add_path("/Connected", 0)
+        s.add_path("/FluidType", FLUID_TYPE_LPG, writeable=True)
+        s.add_path("/Capacity", round(kg_to_m3(bottle_kg, self.density), 5), writeable=True)
+        s.add_path("/Level", None)
+        s.add_path("/Remaining", None)
+        s.add_path("/Status", STATUS_DISCONNECTED)
+        s.add_path("/Temperature", None)
+        s.add_path("/Truma/RemainingKg", None)
+        s.add_path("/Truma/BatteryPercent", None)
+        s.add_path("/Truma/Quality", None)
+        s.add_path("/Truma/Rssi", None)
+        s.add_path("/Truma/Source", None)
+        s.add_path("/Truma/AgeSeconds", None)
+        if hasattr(s, "register"):
+            s.register()
+
+    @staticmethod
+    def _venus_service(name: str, vedbus_path: str):
+        if vedbus_path and vedbus_path not in sys.path:
+            sys.path.insert(0, vedbus_path)
+        import dbus
+        from vedbus import VeDbusService
+
+        bus = dbus.SystemBus(private=True)  # je Dienst eigene Verbindung (vgl. VenusOS_BLE)
+        try:
+            return VeDbusService(name, bus=bus, register=False)
+        except TypeError:  # ältere velib_python ohne register-Parameter
+            return VeDbusService(name, bus=bus)
+
+    def publish(self, r: Reading, source: str, rssi: Optional[int] = None, age_s: float = 0.0) -> None:
+        s = self.service
+        s["/Level"] = r.percent
+        s["/Remaining"] = round(kg_to_m3(r.kg, self.density), 5)
+        s["/Temperature"] = r.temperature_c
+        s["/Truma/RemainingKg"] = round(r.kg, 2)
+        s["/Truma/BatteryPercent"] = r.battery
+        s["/Truma/Quality"] = r.quality
+        s["/Truma/Rssi"] = rssi
+        s["/Truma/Source"] = source
+        self._last_update = self.clock() - age_s
+        self.refresh_status()
+
+    def refresh_status(self) -> None:
+        s = self.service
+        if self._last_update is None:
+            s["/Connected"] = 0
+            s["/Status"] = STATUS_DISCONNECTED
+            return
+        age = self.clock() - self._last_update
+        s["/Truma/AgeSeconds"] = int(age)
+        fresh = age <= self.stale_after_s
+        s["/Connected"] = 1 if fresh else 0
+        s["/Status"] = STATUS_OK if fresh else STATUS_DISCONNECTED
+
+
+def _version() -> str:
+    from . import __version__
+
+    return __version__

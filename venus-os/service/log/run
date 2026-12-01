@@ -1,0 +1,2 @@
+#!/bin/sh
+exec multilog t s99999 n4 /var/log/truma-lc-bridge

@@ -1,0 +1,5 @@
+#!/bin/sh
+exec 2>&1
+cd /data/truma-lc-bridge || exit 1
+export PYTHONPATH=/data/truma-lc-bridge/src
+exec python3 -m truma_lc --config /data/truma-lc/truma-lc.ini -v
