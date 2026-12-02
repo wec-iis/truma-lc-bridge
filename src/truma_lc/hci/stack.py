@@ -173,6 +173,7 @@ class Central:
         self.acl_mtu = 27
         self.address: Optional[str] = None
         self.scanning = False
+        self.scan_active = False
         # Fremdzugriff-Erkennung: Der User Channel sperrt BlueZ aus, aber NICHT
         # Raw-HCI-Sockets (z. B. dbus-ble-sensors). Deren Kommandos erreichen den
         # Controller; ihre Antworten sehen wir als unerwartete Command-Complete.
@@ -460,14 +461,15 @@ class Central:
         self.note(f"Scan an ({'aktiv' if active else 'passiv'}{', erzwungen' if force else ''})")
         """force=True setzt den Scan neu, auch wenn wir ihn für aktiv halten
         (ein Fremdzugriff kann ihn umkonfiguriert oder abgeschaltet haben)."""
-        if self.scanning and not force:
+        if self.scanning and not force and active == self.scan_active:
             return
-        if force:
+        if force or self.scanning:  # auch beim Wechsel passiv <-> aktiv erst ausschalten
             self.command(OP_LE_SET_SCAN_ENABLE, bytes([0, 0]), check=False)  # 0x0C "disallowed" ist ok
         iv, win = int(interval_ms / 0.625), int(window_ms / 0.625)
         self.command(OP_LE_SET_SCAN_PARAMS, struct.pack("<BHHBB", 1 if active else 0, iv, win, 0, 0))
         self.command(OP_LE_SET_SCAN_ENABLE, bytes([1, 0]))
         self.scanning = True
+        self.scan_active = active
         self.last_advertisement_at = self.clock()
 
     def stop_scan(self, force: bool = False) -> None:

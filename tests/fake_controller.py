@@ -126,6 +126,9 @@ class FakeLevelControl:
             self._cc(op, struct.pack("<BHB", 0, 27, 3))
         elif op == s.OP_READ_BD_ADDR:
             self._cc(op, b"\x00" + s.addr_to_bytes("00:1A:7D:DA:71:13"))
+        elif op == s.OP_LE_SET_SCAN_PARAMS:
+            self.scan_type_active = bool(prm[0])
+            self._cc(op)
         elif op == s.OP_LE_SET_SCAN_ENABLE:
             self.scan_enabled = bool(prm[0])
             self.scan_enable_count += bool(prm[0])

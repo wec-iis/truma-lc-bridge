@@ -368,3 +368,14 @@ def test_param_policy_keep_changes_when_current_outside_range():
     fake._acl(s.CID_SIGNAL, struct.pack("<BBHHHHH", 0x12, 9, 8, 12, 800, 0, 1000))
     c.wait(0.3)
     assert fake.conn_update[1:3] == (12, 24)
+
+
+def test_switching_from_passive_to_active_scan_reconfigures():
+    fake, c, _ = make()
+    c.init()
+    c.start_scan(100, 100)                 # passiv (Suchphase)
+    assert fake.scan_type_active is False
+    c.start_scan(100, 100, active=True)    # Feldfehler 2026-12-02: wurde ignoriert
+    assert fake.scan_type_active is True and fake.scan_enabled
+    c.start_scan(100, 100, active=True)    # unverändert -> keine neuen Kommandos nötig
+    assert c.scan_active
