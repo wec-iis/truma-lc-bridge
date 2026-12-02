@@ -515,7 +515,7 @@ def cmd_adv_check(args) -> None:
             return
         stats["unique"].add(adv.data)
         kind = {0: "ADV_IND", 1: "DIRECT", 2: "SCAN_IND", 3: "NONCONN", 4: "SCAN_RSP"}.get(adv.event_type, "?")
-        stamp = f"{time.monotonic() - t0:7.1f}s {kind:<8} rssi={adv.rssi}"
+        stamp = f"{time.strftime('%H:%M:%S')} {time.monotonic() - t0:7.1f}s {kind:<8} rssi={adv.rssi}"
         print(f"{stamp} roh={adv.data.hex()}")
         for name, field in _adv_fields(adv):
             old = prev.get(name)
@@ -552,29 +552,48 @@ def cmd_adv_check(args) -> None:
         target_handler(adv)
 
     c.on_advertisement = on_any
-    c.start_scan(100, 100, active=args.active)
+    burst = args.burst_every > 0
+    # Im Burst-Modus nur alle burst_every s für burst_on s aktiv scannen (schont den Sensor)
+    active_now = args.active and not burst
+    c.start_scan(100, 100, active=active_now)
     if args.active:
-        print("AKTIVER Scan: Der Sensor sendet auf jede Anfrage eine Scan-Antwort (kostet Sensorenergie,"
-              " nur kurz testen).", file=sys.stderr)
+        print("AKTIVER Scan: Der Sensor sendet auf jede Anfrage eine Scan-Antwort (kostet Sensorenergie"
+              + (f"; nur {args.burst_on:.0f}s je {args.burst_every:.0f}s)." if burst else ", nur kurz testen)."),
+              file=sys.stderr)
     foreign = [c.foreign_commands]
     t0 = time.monotonic()
     last_report = last_any = t0
+    next_burst = t0 + 1.0
+    burst_end = None
+    triggered = args.trigger_after <= 0
     seen_n = 0
     try:
         while time.monotonic() - t0 < args.seconds:
             c.pump(0.5)
-            _keep_scanning(c, foreign, active=args.active)
             now = time.monotonic()
+            if burst and args.active:
+                if burst_end is None and now >= next_burst:
+                    c.start_scan(100, 100, active=True)
+                    burst_end, next_burst = now + args.burst_on, now + args.burst_every
+                elif burst_end is not None and now >= burst_end:
+                    c.start_scan(100, 100, active=False)
+                    burst_end = None
+                active_now = burst_end is not None
+            if not triggered and now - t0 >= args.trigger_after:
+                triggered = True
+                _trigger_measurement(c, target, seen["adv"].address_type, pw)
+                c.start_scan(100, 100, active=active_now, force=True)
+            _keep_scanning(c, foreign, active=active_now)
             if heard["n"] != seen_n:
                 seen_n, last_any = heard["n"], now
             elif now - last_any > 60:
                 print("Hinweis: 60 s gar kein Advertisement – Scan wird neu gesetzt", file=sys.stderr)
-                c.start_scan(100, 100, active=args.active, force=True)
+                c.start_scan(100, 100, active=active_now, force=True)
                 last_any = now
             if now - last_report > 60:
                 last_report = now
                 print(f"… {now - t0:.0f}s: {heard['n']} Advertisements von {len(heard['devices'])} Geräten, "
-                      f"davon Sensor {stats['adv']}", file=sys.stderr)
+                      f"davon Sensor {stats['adv']}, {len(stats['unique'])} verschiedene", file=sys.stderr)
     except KeyboardInterrupt:
         pass
     finally:
@@ -590,6 +609,37 @@ def cmd_adv_check(args) -> None:
         print("Kein Treffer: Der aktuelle Messwert ließ sich in keinem Advertisement-Feld finden "
               "(weder direkt noch mit dem GATT-Schlüssel per RC4 ab beliebigem Offset). "
               "Andere Kodierungen sind damit nicht ausgeschlossen.")
+
+
+def _trigger_measurement(c, target: str, addr_type: int, pw) -> None:
+    """Zwischendurch eine frische Ultraschallmessung auslösen und den Klartext ausgeben (Korrelation H1)."""
+    from truma_lc.hci.stack import HciError
+    from truma_lc.protocol import (TRIGGER_INIT, TRIGGER_MEASURE, UUID_MEASUREMENT, UUID_PASSWORD,
+                                   UUID_TRIGGER, derive_key, parse_plaintext, rc4)
+
+    print(f"\n--- {time.strftime('%H:%M:%S')} löse Messung aus (Korrelation) ---", file=sys.stderr)
+    _phase_lock(c)
+    c.stop_scan(force=True)
+    h = None
+    try:
+        h = c.connect(target, addr_type, 15)
+        chars = c.discover_characteristics(h)
+        key_pw = pw or c.read(h, chars[UUID_PASSWORD])
+        c.write_without_response(h, chars[UUID_TRIGGER], bytes([TRIGGER_INIT]))
+        c.wait(0.4)
+        c.write_without_response(h, chars[UUID_TRIGGER], bytes([TRIGGER_MEASURE]))
+        c.wait(3.0)
+        plain = rc4(derive_key(key_pw), c.read(h, chars[UUID_MEASUREMENT]))
+        r = parse_plaintext(plain)
+        print(f"--- neue Messung: {r.percent} %, {r.kg:.1f} kg, Klartext {plain.hex()} ---\n")
+    except HciError as exc:
+        print(f"--- Messung gescheitert: {exc} ---\n", file=sys.stderr)
+    finally:
+        if h is not None:
+            try:
+                c.disconnect(h)
+            except HciError:
+                pass
 
 
 INFO_CHARS = [
@@ -620,6 +670,11 @@ def main() -> None:
     ac.add_argument("--state", default="/data/truma-lc/state.json",
                     help="Zustandsdatei des Dienstes (Passwort wird dort gesucht)")
     ac.add_argument("--no-reference", action="store_true", help="keine Verbindung, nur zuhören")
+    ac.add_argument("--burst-every", type=float, default=0,
+                    help="nur alle N s aktiv scannen (mit --active; schont den Sensor), z. B. 60")
+    ac.add_argument("--burst-on", type=float, default=3.0, help="Dauer je aktivem Scan-Burst in s")
+    ac.add_argument("--trigger-after", type=float, default=0,
+                    help="nach N s eine Messung auslösen und den Klartext zeigen (Korrelation)")
     ac.add_argument("--active", action="store_true",
                     help="aktiver Scan: auch Scan-Antworten (SCAN_RSP) prüfen – kostet Sensorenergie, kurz halten")
     ac.add_argument("--allow-non-usb", action="store_true")

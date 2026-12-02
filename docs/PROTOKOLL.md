@@ -65,3 +65,12 @@ Der Standard-Batteriewert (0x2A19, unverschlüsselt) stimmt mit Byte 3 des entsc
 
 ### Verbindungsparameter
 Der Sensor fordert nach dem Verbindungsaufbau ein Intervall von 15–1000 ms an (Latenz 0, Supervision-Timeout 10 s). Wird der Bereich unverändert übernommen, wählte der Controller im Test offenbar das langsame Ende: rund 2 s pro ATT-Zugriff und 34,6 s für eine komplette Sitzung mit Discovery und Geräteinfo. Seit Commit bb66097 wählt der Stack das schnelle Ende (15–30 ms) innerhalb des angebotenen Bereichs.
+
+### Advertising im Detail (Feld 2026-12-02, Firmware 1.1.1.0)
+
+| Paket | Inhalt | Bemerkung |
+|-------|--------|-----------|
+| ADV_IND (passiv sichtbar) | `02 01 06` Flags · `05 02 00 0A 00 18` unvollständige 16-Bit-UUID-Liste 0x0A00, 0x1800 | über 400 s immer identisch, keine Messdaten |
+| SCAN_RSP (nur bei aktivem Scan) | Typ 0x09 Name = `"T"` + 1 Binärbyte (beobachtet 0xA9) + letzte 12 Ziffern der Seriennummer · Typ 0xFF Herstellerdaten = 2 Byte „Company-ID“ (beobachtet `00 F7`) + **8 Byte** Nutzlast | 8 Byte entsprechen der Länge des Messwerts. Mit dem GATT-Schlüssel (RC4, inkl. Varianten mit Company-ID-Bytes, MAC, verworfenem Schlüsselstrom bis 1090 Byte) **nicht** entschlüsselbar. In 60 s nur eine Variante |
+
+Laut Vorbild steht bei konfiguriertem Flaschentyp dessen Bezeichnung statt der Seriennummer im Namen, und die ersten Bytes der Herstellerdaten wechseln je Paket. Ob die 8 Byte den Messwert tragen, ist offen (H1). Nächster Schritt: Varianten über längere Zeit sammeln und mit ausgelösten Messungen korrelieren (`adv-check --burst-every 60 --trigger-after …`).
