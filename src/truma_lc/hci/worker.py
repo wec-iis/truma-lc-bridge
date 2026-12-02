@@ -24,7 +24,7 @@ from ..protocol import (
     Reading,
     decode_measurement,
 )
-from .stack import Advertisement, Central, HciError, Transport
+from .stack import Advertisement, AttError, Central, HciError, Transport
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +64,8 @@ class HciWorker(threading.Thread):
         on_reading: Callable[[str, Reading, Optional[int], bytes], None],
         on_failure: Callable[[str, Exception], None],
         clock: Callable[[], float] = time.monotonic,
+        get_handles: Optional[Callable[[str], Optional[dict]]] = None,
+        set_handles: Optional[Callable[[str, Optional[dict]], None]] = None,
     ) -> None:
         super().__init__(name="truma-lc-hci", daemon=True)
         self.factory = transport_factory
@@ -73,6 +75,12 @@ class HciWorker(threading.Thread):
         self.on_reading = on_reading
         self.on_failure = on_failure
         self.clock = clock
+        # Handle-Cache: GATT-Discovery (beim LevelControl > 30 Runden) nur einmal je Sensor
+        self._handles_mem: dict[str, dict] = {}
+        self.get_handles = get_handles or self._handles_mem.get
+        self.set_handles = set_handles or (lambda a, h: self._handles_mem.__setitem__(a, h) if h
+                                           else self._handles_mem.pop(a, None))
+        self.last_timings: dict[str, float] = {}
         self._stop = threading.Event()
         self._adv_log = open(cfg.adv_log_path, "a", encoding="utf-8") if cfg.adv_log_path else None
 
@@ -157,30 +165,18 @@ class HciWorker(threading.Thread):
         t0 = self.clock()
         try:
             central.stop_scan(force=True)
+            timings: dict[str, float] = {}
+            t = self.clock()
             handle = central.connect(addr, target.address_type, self.cfg.connect_timeout_s)
-            chars = central.discover_characteristics(handle)
-            try:
-                h_pw, h_meas = chars[UUID_PASSWORD], chars[UUID_MEASUREMENT]
-            except KeyError as exc:
-                raise HciError(f"Charakteristik {exc} fehlt – abweichende Firmware?") from None
-            cached = self.get_password(addr)
-            password = cached if cached is not None else central.read(handle, h_pw)
-            if self.cfg.trigger_measurement and UUID_TRIGGER in chars:
-                central.write_without_response(handle, chars[UUID_TRIGGER], bytes([TRIGGER_INIT]))
-                central.wait(0.4)
-                central.write_without_response(handle, chars[UUID_TRIGGER], bytes([TRIGGER_MEASURE]))
-                central.wait(self.cfg.measure_wait_s)
-            raw = central.read(handle, h_meas)
-            try:
-                reading = decode_measurement(password, raw)
-            except ProtocolError:
-                if cached is None:
-                    raise
-                log.warning("%s: Cache-Schlüssel unplausibel, Passwort wird neu gelesen", addr)
-                password = central.read(handle, h_pw)
-                reading = decode_measurement(password, raw)
+            timings["verbinden"] = self.clock() - t
+            t = self.clock()
+            central.exchange_mtu(handle)
+            timings["mtu"] = self.clock() - t
+            reading, password = self._session(central, handle, addr, timings)
+            self.last_timings = timings
             sched.note_success()
-            log.info("%s: Messung in %.1fs (RSSI %s)", addr, self.clock() - t0, target.rssi)
+            log.info("%s: Messung in %.1fs (RSSI %s, %s)", addr, self.clock() - t0, target.rssi,
+                     ", ".join(f"{k} {v:.1f}s" for k, v in timings.items()))
             self.on_reading(addr, reading, target.rssi, password)
         except Exception as exc:  # noqa: BLE001
             sched.note_failure()
@@ -195,6 +191,51 @@ class HciWorker(threading.Thread):
                 central.start_scan(self.cfg.scan_interval_ms, self.cfg.scan_window_ms, active=False)
             except HciError as exc:
                 log.warning("Scan-Neustart fehlgeschlagen: %s", exc)
+
+
+    def _session(self, central: Central, handle: int, addr: str, timings: dict) -> tuple[Reading, bytes]:
+        """Messung auf bestehender Verbindung; nutzt gecachte Handles, entdeckt bei Bedarf neu."""
+        chars = self.get_handles(addr)
+        from_cache = bool(chars) and UUID_PASSWORD in chars and UUID_MEASUREMENT in chars
+        if not from_cache:
+            t = self.clock()
+            found = central.discover_characteristics(handle)
+            timings["discovery"] = self.clock() - t
+            chars = {u: h for u, h in found.items() if u in (UUID_PASSWORD, UUID_MEASUREMENT, UUID_TRIGGER)}
+            if UUID_PASSWORD not in chars or UUID_MEASUREMENT not in chars:
+                raise HciError("LevelControl-Charakteristiken fehlen – abweichende Firmware?")
+            self.set_handles(addr, chars)
+        try:
+            return self._read_values(central, handle, addr, chars, timings)
+        except (AttError, ProtocolError) as exc:
+            if not from_cache:
+                raise
+            # Gecachte Handles evtl. veraltet (Firmware-Update) -> einmal neu entdecken
+            log.warning("%s: gecachte Handles unbrauchbar (%s), neue Discovery", addr, exc)
+            self.set_handles(addr, None)
+            return self._session(central, handle, addr, timings)
+
+    def _read_values(self, central: Central, handle: int, addr: str, chars: dict,
+                     timings: dict) -> tuple[Reading, bytes]:
+        h_pw, h_meas = chars[UUID_PASSWORD], chars[UUID_MEASUREMENT]
+        cached = self.get_password(addr)
+        t = self.clock()
+        password = cached if cached is not None else central.read(handle, h_pw)
+        if self.cfg.trigger_measurement and UUID_TRIGGER in chars:
+            central.write_without_response(handle, chars[UUID_TRIGGER], bytes([TRIGGER_INIT]))
+            central.wait(0.4)
+            central.write_without_response(handle, chars[UUID_TRIGGER], bytes([TRIGGER_MEASURE]))
+            central.wait(self.cfg.measure_wait_s)
+        raw = central.read(handle, h_meas)
+        timings["lesen"] = self.clock() - t
+        try:
+            return decode_measurement(password, raw), password
+        except ProtocolError:
+            if cached is None:
+                raise
+            log.warning("%s: Cache-Schlüssel unplausibel, Passwort wird neu gelesen", addr)
+            password = central.read(handle, h_pw)
+            return decode_measurement(password, raw), password
 
 
 def _uuid16s(adv: Advertisement) -> set[int]:

@@ -98,6 +98,8 @@ class Service:
             get_password=self.state.get_password,
             on_reading=lambda a, r, rssi, pw: self.GLib.idle_add(self._hci_reading, a, r, rssi, pw),
             on_failure=lambda a, e: self.GLib.idle_add(self._failure, a, e),
+            get_handles=lambda a: self.state.device(a).get("handles"),
+            set_handles=lambda a, h: self.state.update(a, handles=h),
         )
         self.worker.start()
 

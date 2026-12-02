@@ -63,6 +63,7 @@ ATT_ERR_REQ_NOT_SUPPORTED = 0x06
 ATT_RESPONSES = {0x01, 0x03, 0x05, 0x07, 0x09, 0x0B, 0x0D, 0x0F, 0x11, 0x13, 0x17, 0x19}
 ATT_PEER_REQUESTS = {0x04, 0x06, 0x08, 0x0A, 0x0C, 0x0E, 0x10, 0x12, 0x16, 0x18, 0x20}
 DEFAULT_MTU = 23
+PREFERRED_MTU = 247  # passt mit L2CAP-Header in ein 251-Byte-LE-Paket
 GATT_CHARACTERISTIC_DECL = 0x2803
 
 BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
@@ -160,6 +161,8 @@ class Central:
         self.last_foreign_opcode: Optional[int] = None
         self.on_foreign_command: Optional[Callable[[int], None]] = None
         self.last_advertisement_at: Optional[float] = None
+        self.att_mtu = DEFAULT_MTU
+        self.param_requests: list[tuple[int, int, int, int]] = []  # (min, max, Latenz, Timeout) je Anfrage
 
     # ------------------------------------------------------------ low level
     def _send_cmd(self, opcode: int, params: bytes = b"") -> None:
@@ -295,8 +298,10 @@ class Central:
         op = pdu[0]
         if op in ATT_RESPONSES:
             self._att_rsp = pdu
-        elif op == ATT_MTU_REQ:
-            self._send_l2cap(handle, CID_ATT, struct.pack("<BH", ATT_MTU_RSP, DEFAULT_MTU))
+        elif op == ATT_MTU_REQ and len(pdu) >= 3:
+            client_mtu = struct.unpack_from("<H", pdu, 1)[0]
+            self._send_l2cap(handle, CID_ATT, struct.pack("<BH", ATT_MTU_RSP, PREFERRED_MTU))
+            self.att_mtu = max(DEFAULT_MTU, min(client_mtu, PREFERRED_MTU))
         elif op in ATT_PEER_REQUESTS:
             # Wir sind kein GATT-Server: jede Anfrage des Sensors sauber ablehnen
             self._send_l2cap(handle, CID_ATT, struct.pack("<BBHB", ATT_ERROR_RSP, op, 0, ATT_ERR_REQ_NOT_SUPPORTED))
@@ -312,6 +317,9 @@ class Central:
         code, ident = pdu[0], pdu[1]
         if code == 0x12 and len(pdu) >= 12:  # Connection Parameter Update Request
             imin, imax, lat, to = struct.unpack_from("<HHHH", pdu, 4)
+            self.param_requests.append((imin, imax, lat, to))
+            log.debug("Sensor wünscht Verbindungsintervall %.1f–%.1f ms, Latenz %d, Timeout %d ms",
+                      imin * 1.25, imax * 1.25, lat, to * 10)
             self._send_l2cap(handle, CID_SIGNAL, struct.pack("<BBHH", 0x13, ident, 2, 0x0000))
             # Annehmen und ohne auf Antwort zu warten umsetzen
             self._send_cmd(OP_LE_CONN_UPDATE, struct.pack("<HHHHHHH", handle, imin, imax, lat, to, 0, 0))
@@ -383,6 +391,8 @@ class Central:
         if status != 0:
             raise HciError(f"Verbindung zu {address} fehlgeschlagen", status)
         self._disconnected.discard(handle)
+        self.att_mtu = DEFAULT_MTU
+        self.param_requests = []
         return handle
 
     def disconnect(self, handle: int, timeout: float = 3.0) -> None:
@@ -443,10 +453,21 @@ class Central:
             start = last + 1
         return found
 
+    def exchange_mtu(self, handle: int, mtu: int = PREFERRED_MTU) -> int:
+        """Größere ATT-Pakete aushandeln (weniger Runden bei der Discovery).
+        Fehler sind unkritisch: dann bleibt es bei 23 Byte."""
+        try:
+            rsp = self._att(handle, struct.pack("<BH", ATT_MTU_REQ, mtu), timeout=5.0)
+            if rsp[0] == ATT_MTU_RSP and len(rsp) >= 3:
+                self.att_mtu = max(DEFAULT_MTU, min(mtu, struct.unpack_from("<H", rsp, 1)[0]))
+        except AttError as exc:
+            log.debug("MTU-Austausch abgelehnt: %s", exc)
+        return self.att_mtu
+
     def read(self, handle: int, attr: int) -> bytes:
         rsp = self._att(handle, struct.pack("<BH", ATT_READ_REQ, attr))
         value = bytearray(rsp[1:])
-        while len(rsp) - 1 == DEFAULT_MTU - 1:  # evtl. länger -> Read Blob
+        while len(rsp) - 1 == self.att_mtu - 1:  # evtl. länger -> Read Blob
             try:
                 rsp = self._att(handle, struct.pack("<BHH", ATT_READ_BLOB_REQ, attr, len(value)))
             except AttError:

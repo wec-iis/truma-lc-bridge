@@ -304,27 +304,75 @@ def cmd_hci_read(args) -> None:
     adv = seen["adv"]
     print(f"Advertisement nach {time.monotonic() - t:.1f}s, RSSI {adv.rssi}, Adresstyp {adv.address_type}")
     c.stop_scan()
+    phases: list[tuple[str, float]] = []
+    t_all = time.monotonic()
+
+    def phase(name, t0):
+        phases.append((name, time.monotonic() - t0))
+
     t = time.monotonic()
     h = c.connect(adv.address, adv.address_type, 15)
-    print(f"verbunden nach {time.monotonic() - t:.1f}s")
+    phase("verbinden", t)
     try:
+        t = time.monotonic()
+        mtu = c.exchange_mtu(h)
+        phase(f"MTU-Austausch (-> {mtu})", t)
+        t = time.monotonic()
         chars = c.discover_characteristics(h)
-        for uuid, vh in sorted(chars.items(), key=lambda kv: kv[1]):
-            print(f"  0x{vh:04X}  {uuid}")
+        phase(f"Discovery ({len(chars)} Charakteristiken)", t)
+        if args.list:
+            for uuid, vh in sorted(chars.items(), key=lambda kv: kv[1]):
+                print(f"  0x{vh:04X}  {uuid}")
+        if args.info:
+            t = time.monotonic()
+            for short, label in INFO_CHARS:
+                uuid = f"0000{short:04x}-0000-1000-8000-00805f9b34fb"
+                if uuid in chars:
+                    try:
+                        v = c.read(h, chars[uuid])
+                        txt = str(v[0]) + " %" if short == 0x2A19 and v else v.decode("utf-8", "replace").strip("\x00")
+                    except Exception as exc:  # noqa: BLE001
+                        txt = f"<{exc}>"
+                    print(f"  {label:<22} {txt}")
+            phase("Geräteinfo lesen", t)
+        t = time.monotonic()
         pw = c.read(h, chars[UUID_PASSWORD])
+        phase("Passwort lesen", t)
         if not args.no_trigger:
+            t = time.monotonic()
             c.write_without_response(h, chars[UUID_TRIGGER], bytes([TRIGGER_INIT]))
             c.wait(0.4)
             c.write_without_response(h, chars[UUID_TRIGGER], bytes([TRIGGER_MEASURE]))
             c.wait(3.0)
+            phase("Messung auslösen + 3,4 s warten", t)
+        t = time.monotonic()
         raw = c.read(h, chars[UUID_MEASUREMENT])
-        print(f"Passwort {pw.hex()}  Rohwert {raw.hex()}")
+        phase("Messwert lesen", t)
+        print(f"Rohwert {raw.hex()}")
         print(protocol.decode_measurement(pw, raw))
-        print(f"Gesamtdauer Verbindung: {time.monotonic() - t:.1f}s")
-        print(f"Fremde HCI-Antworten insgesamt (H12): {c.foreign_commands}")
     finally:
+        t = time.monotonic()
         c.disconnect(h)
+        phase("trennen", t)
         c.t.close()
+    print("\nZeiten je Phase:")
+    for name, dt in phases:
+        print(f"  {name:<40} {dt:6.1f} s")
+    print(f"  {'gesamt':<40} {time.monotonic() - t_all:6.1f} s")
+    for imin, imax, lat, to in c.param_requests:
+        print(f"Sensor wünschte Verbindungsintervall {imin * 1.25:.1f}–{imax * 1.25:.1f} ms, "
+              f"Latenz {lat}, Supervision-Timeout {to * 10} ms (angenommen)")
+    if not c.param_requests:
+        print("Sensor hat keine Änderung der Verbindungsparameter angefragt.")
+    print(f"Fremde HCI-Antworten insgesamt (H12): {c.foreign_commands}")
+    print("Hinweis: Der Dienst merkt sich die Handles; ab der 2. Messung entfällt die Discovery.")
+
+
+INFO_CHARS = [
+    (0x2A29, "Hersteller"), (0x2A24, "Modell"), (0x2A25, "Seriennummer"),
+    (0x2A27, "Hardware-Version"), (0x2A26, "Firmware-Version"), (0x2A28, "Software-Version"),
+    (0x2A19, "Batterie (Standard)"),
+]
 
 
 def main() -> None:
@@ -352,6 +400,8 @@ def main() -> None:
     hr.add_argument("address")
     hr.add_argument("--wait", type=int, default=600, help="max. Sekunden auf ein Advertisement warten")
     hr.add_argument("--no-trigger", action="store_true")
+    hr.add_argument("--list", action="store_true", help="alle Charakteristiken auflisten")
+    hr.add_argument("--info", action="store_true", help="Hersteller/Firmware/Batterie (Standard-GATT) lesen")
     hr.add_argument("--allow-non-usb", action="store_true")
     args = ap.parse_args()
     {"scan": cmd_scan, "gatt": cmd_gatt, "adapters": cmd_adapters, "who": cmd_who,

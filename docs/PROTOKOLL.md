@@ -27,3 +27,25 @@ Schlüssel: `key[i] = passwort[i] XOR "TRUMA"[i]`, Verfahren: RC4.
 | 6 | Bits 7..6: Messqualität 0–3 |
 
 Einschränkungen: nur **eine** gleichzeitige Verbindung; der Sensor advertised nur alle paar Minuten (laut Vorbild-README).
+
+## Feldbeobachtung 2026-12-02 (Sensor des Nutzers, Firmware-Version unbekannt)
+
+Adresstyp *public*. Messung ohne Pairing lesbar. Klartext `141600270170c000` → 20 %, 2,2 kg (passt rechnerisch zu einer 11-kg-Flasche), Batterie 39 %, 1 °C, Qualität 3. Ob die Werte mit der Truma-App übereinstimmen, ist noch nicht verglichen.
+
+GATT-Tabelle (Value-Handles), per `lc_probe.py hci-read` ermittelt:
+
+| Handle | UUID | Bemerkung |
+|--------|------|-----------|
+| 0x0003–0x0007 | 2A00, 2A01, 2A04 | Generic Access (Name, Appearance, Verbindungsparameter) |
+| 0x000B | 22bfa6f1-… | unbekannt |
+| 0x000E–0x001E | 2A23–2A2A, 2A50 | Device Information (System-ID, Modell, Seriennr., Firmware, Hardware, Software, Hersteller, PnP) |
+| 0x0021 | 2A19 | Battery Level (Standard) |
+| **0x0027** | **22bfa610-…** | **Messwert (verschlüsselt)** |
+| 0x0029–0x0033 | 22bfa611 … 22bfa616 | unbekannt |
+| **0x0035** | **22bfa617-…** | **Trigger** |
+| **0x0037** | **22bfa619-…** | **Passwort** |
+| 0x0039 | 22bfa61a-… | unbekannt |
+| 0x003C | f000ffd1-0451-4000-b000-000000000000 | Basis-UUID von Texas Instruments (vermutlich TI-OAD/Firmware-Update) – *Annahme* |
+| 0x0040–0x004A | 22bfa710 … 22bfa715 | unbekannt (zweiter Dienst) |
+
+Handles können sich mit einer Firmware ändern. Der Dienst entdeckt sie deshalb neu, sobald gecachte Handles nicht passen.

@@ -22,13 +22,16 @@ def _uuid_le(uuid: str) -> bytes:
 class FakeLevelControl:
     def __init__(self, address="C0:11:22:33:44:55", address_type=1, password=b"\x10\x20\x30\x40\x50",
                  plaintext=bytes([73, 81, 0, 95, 0xFD, 0, 0x80, 0]), connectable=True,
-                 peer_sends_mtu_and_param_update=True, fail_connect=False, extra_chars=0, silent=False):
+                 peer_sends_mtu_and_param_update=True, fail_connect=False, extra_chars=0, silent=False, server_mtu=247):
         self.address, self.address_type = address, address_type
         self.password, self.plaintext = password, plaintext
         self.connectable = connectable
         self.peer_extra = peer_sends_mtu_and_param_update
         self.fail_connect = fail_connect
         self.silent = silent  # sendet nie Advertisements (Funkstille)
+        self.server_mtu = server_mtu
+        self.mtu = 23
+        self.read_by_type_count = 0
         self.scan_enable_count = 0
         self.out: deque[bytes] = deque()
         self.scan_enabled = False
@@ -38,7 +41,7 @@ class FakeLevelControl:
         self.adv_emitted = 0
         # GATT-Tabelle: (Decl-Handle, Value-Handle, UUID, Props)
         chars = [(0x0002, 0x0003, "00002a00-0000-1000-8000-00805f9b34fb", 0x02)]
-        h = 0x0010
+        h = 0x0100  # Zusatz-Charakteristiken hinter den LevelControl-Handles, ohne Überlappung
         for _ in range(extra_chars):
             chars.append((h, h + 1, f"0000{0x2a20 + h:04x}-0000-1000-8000-00805f9b34fb", 0x02))
             h += 2
@@ -47,7 +50,7 @@ class FakeLevelControl:
             (0x0024, 0x0025, p.UUID_TRIGGER, 0x04),
             (0x0027, 0x0028, p.UUID_PASSWORD, 0x02),
         ]
-        self.chars = chars
+        self.chars = sorted(chars, key=lambda c: c[0])  # GATT-Server liefern aufsteigend
         self.values = {0x0003: b"T\x07Alugas 11kg", 0x0028: password}
 
     # ---------------------------------------------------------- Transport-API
@@ -92,6 +95,17 @@ class FakeLevelControl:
                + bytes([len(ad)]) + ad + struct.pack("<b", -67))
         self._evt(s.EVT_LE_META, rep)
         self.adv_emitted += 1
+
+    def relocate_handles(self, offset: int = 0x10) -> None:
+        """Simuliert ein Firmware-Update: alle LevelControl-Handles verschieben sich."""
+        moved = []
+        for decl, val, uuid, props in self.chars:
+            if uuid.startswith("22bfa6"):
+                decl, val = decl + offset, val + offset
+            moved.append((decl, val, uuid, props))
+        self.chars = sorted(moved, key=lambda c: c[0])
+        self.values = {(h + offset if h == 0x0028 else h): v for h, v in self.values.items()}
+        self.h_meas, self.h_trig = 0x0022 + offset, 0x0025 + offset
 
     def foreign_scan_disable(self) -> None:
         """Simuliert dbus-ble-sensors: Raw-HCI 'LE Set Scan Enable = 0' auf unserem Dongle.
@@ -139,34 +153,44 @@ class FakeLevelControl:
             self.host_replies.append(bytes([cid]) + pdu)
             return
         op = pdu[0]
+        if op == s.ATT_MTU_REQ:
+            client = struct.unpack_from("<H", pdu, 1)[0]
+            if self.server_mtu is None:  # Gerät ohne MTU-Austausch
+                self._acl(s.CID_ATT, struct.pack("<BBHB", s.ATT_ERROR_RSP, op, 0, s.ATT_ERR_REQ_NOT_SUPPORTED))
+                return
+            self.mtu = max(23, min(client, self.server_mtu))
+            self._acl(s.CID_ATT, struct.pack("<BH", s.ATT_MTU_RSP, self.server_mtu))
+            return
         if op == s.ATT_READ_BY_TYPE_REQ:
+            self.read_by_type_count += 1
             start, end, typ = struct.unpack_from("<HHH", pdu, 1)
             recs = [c for c in self.chars if start <= c[0] <= end] if typ == s.GATT_CHARACTERISTIC_DECL else []
             if not recs:
                 self._acl(s.CID_ATT, struct.pack("<BBHB", s.ATT_ERROR_RSP, op, start, s.ATT_ERR_ATTR_NOT_FOUND))
                 return
-            uuid_len = 2 if recs[0][2].endswith(s.BT_BASE_UUID_SUFFIX) and recs[0][2].startswith("0000") else 16
-            same = [r for r in recs if (len(_short(r[2])) == uuid_len)]
+            # Spezifikation: alle Einträge einer Antwort haben dieselbe Länge;
+            # die Antwort endet beim ersten Eintrag mit anderer UUID-Länge.
+            uuid_len = len(_short(recs[0][2]))
             rec_len = 5 + uuid_len
             body = b""
-            for decl, val, uuid, props in same:
-                if 2 + len(body) + rec_len > s.DEFAULT_MTU:
+            for decl, val, uuid, props in recs:
+                if len(_short(uuid)) != uuid_len or 2 + len(body) + rec_len > self.mtu:
                     break
                 body += struct.pack("<HBH", decl, props, val) + _short(uuid)
             self._acl(s.CID_ATT, bytes([s.ATT_READ_BY_TYPE_RSP, rec_len]) + body)
         elif op == s.ATT_READ_REQ:
             (h,) = struct.unpack_from("<H", pdu, 1)
-            if h == 0x0022:
+            if h == getattr(self, "h_meas", 0x0022):
                 value = p.rc4(p.derive_key(self.password), self.plaintext)
             else:
                 value = self.values.get(h)
             if value is None:
                 self._acl(s.CID_ATT, struct.pack("<BBHB", s.ATT_ERROR_RSP, op, h, 0x01))
             else:
-                self._acl(s.CID_ATT, bytes([s.ATT_READ_RSP]) + value[:22])
+                self._acl(s.CID_ATT, bytes([s.ATT_READ_RSP]) + value[:self.mtu - 1])
         elif op == s.ATT_WRITE_CMD:
             (h,) = struct.unpack_from("<H", pdu, 1)
-            if h == 0x0025:
+            if h == getattr(self, "h_trig", 0x0025):
                 self.trigger_writes.append(pdu[3])
 
 

@@ -53,8 +53,9 @@ Fallback ohne zweiten Dongle: `transport = bluez` (gemeinsamer Adapter über blu
 | Protokollkern, Etikette, Zustand, Tankabbildung, Konfiguration | Unit-Tests grün; RC4/Schlüssel per Differentialtest gegen das Vorbild (2000 Zufallsfälle) identisch |
 | Mini-BLE-Stack + Worker | Tests gegen einen **simulierten** Controller mit LevelControl-Verhalten: Scan, Verbinden, mehrstufige GATT-Discovery, Trigger, Lesen, Schlüssel-Erneuerung, Backoff, Antworten auf Sensor-Anfragen (MTU, Parameter-Update, Server-Discovery) |
 | Dienst gesamt | Smoke-Test Controller → Worker → Tankdienst → Zustandsdatei mit simuliertem D-Bus |
-| Kernel-Anbindung (`hci/linux.py`) | Strukturgröße und ioctl-Nummern gegen Kernel-Header geprüft; **nicht auf Venus-Hardware getestet** (H8) |
-| Robustheit gegen Fremdzugriff | Einschwingzeit, Fremdkommando-Erkennung und Scan-Watchdog, gegen simulierten Raw-HCI-Zugriff getestet (H12) |
+| Kernel-Anbindung (`hci/linux.py`) + Mini-Stack | **Feldtest 2026-12-02 erfolgreich** auf Venus OS (Kernel 5.10, Pi 4, RTL8761B): exklusive Übernahme, Verbindung, Discovery, Messung ohne Pairing (H8, H9) |
+| Robustheit gegen Fremdzugriff | Fremdzugriffe durch dbus-ble-sensors im Feld beobachtet (H12); Einschwingzeit, Erkennung und Scan-Neusetzen haben gegriffen |
+| Verbindungsdauer | 1. Feldmessung 48 s; jetzt mit MTU-Austausch und Handle-Cache (ab der 2. Messung keine Discovery mehr), Feldmessung ausstehend (H13) |
 | VenusOS_BLE-Patch | Adapterauflösung und Konfiguration offline geprüft; nicht auf Venus getestet |
 | Protokoll selbst | Kenntnisstand nur aus dem Vorbild, nicht unabhängig an Hardware verifiziert |
 

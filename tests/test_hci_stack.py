@@ -165,3 +165,39 @@ def test_scan_watchdog_on_radio_silence():
     w.cfg.scan_watchdog_s = 60
     w.run_once(c, max_seconds=200)
     assert w.scan_restarts >= 2 and fake.scan_enable_count >= 3
+
+
+def test_mtu_exchange_reduces_discovery_rounds():
+    fake, c, _ = make(extra_chars=20)
+    c.init()
+    h = c.connect(fake.address, fake.address_type)
+    assert c.exchange_mtu(h) == 247
+    chars = c.discover_characteristics(h)
+    assert p.UUID_MEASUREMENT in chars
+    rounds_big = fake.read_by_type_count
+
+    fake2, c2, _ = make(extra_chars=20, server_mtu=None,  # Gerät ohne MTU-Austausch
+                        peer_sends_mtu_and_param_update=False)
+    c2.init()
+    h2 = c2.connect(fake2.address, fake2.address_type)
+    assert c2.exchange_mtu(h2) == 23
+    c2.discover_characteristics(h2)
+    assert rounds_big < fake2.read_by_type_count
+
+
+def test_handle_cache_skips_discovery_and_survives_firmware_change():
+    w, c, fake, sched, results, failures, saved = _worker(max_attempts_per_hour=100)
+    w.run_once(c, max_seconds=30)
+    assert len(results) == 1 and "discovery" in w.last_timings
+    first_rounds = fake.read_by_type_count
+
+    sched.request_now()
+    w.run_once(c, max_seconds=30)
+    assert len(results) == 2 and "discovery" not in w.last_timings
+    assert fake.read_by_type_count == first_rounds  # keine neue Discovery
+
+    fake.relocate_handles()
+    sched.request_now()
+    w.run_once(c, max_seconds=30)
+    assert not failures and len(results) == 3 and results[-1][1].percent == 73
+    assert fake.read_by_type_count > first_rounds  # Cache verworfen, neu entdeckt
