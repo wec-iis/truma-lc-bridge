@@ -22,13 +22,15 @@ def _uuid_le(uuid: str) -> bytes:
 class FakeLevelControl:
     def __init__(self, address="C0:11:22:33:44:55", address_type=1, password=b"\x10\x20\x30\x40\x50",
                  plaintext=bytes([73, 81, 0, 95, 0xFD, 0, 0x80, 0]), connectable=True,
-                 peer_sends_mtu_and_param_update=True, fail_connect=False, extra_chars=0, silent=False, server_mtu=247):
+                 peer_sends_mtu_and_param_update=True, fail_connect=False, extra_chars=0, silent=False, server_mtu=247, fragile=False):
         self.address, self.address_type = address, address_type
         self.password, self.plaintext = password, plaintext
         self.connectable = connectable
         self.peer_extra = peer_sends_mtu_and_param_update
         self.fail_connect = fail_connect
         self.silent = silent  # sendet nie Advertisements (Funkstille)
+        # fragile: Scan während der Verbindung -> Funkabriss (wie im Feld 2026-12-02 vermutet)
+        self.fragile = fragile
         self.server_mtu = server_mtu
         self.mtu = 23
         self.read_by_type_count = 0
@@ -107,6 +109,11 @@ class FakeLevelControl:
         self.values = {(h + offset if h == 0x0028 else h): v for h, v in self.values.items()}
         self.h_meas, self.h_trig = 0x0022 + offset, 0x0025 + offset
 
+    def foreign_scan_enable(self) -> None:
+        """Simuliert dbus-ble-sensors: Raw-HCI 'LE Set Scan Enable = 1' auf unserem Dongle."""
+        self.scan_enabled = True
+        self._cc(s.OP_LE_SET_SCAN_ENABLE)
+
     def foreign_scan_disable(self) -> None:
         """Simuliert dbus-ble-sensors: Raw-HCI 'LE Set Scan Enable = 0' auf unserem Dongle.
         Der Kernel liefert die Antwort auch an unseren User-Channel-Socket aus."""
@@ -151,6 +158,10 @@ class FakeLevelControl:
 
     # ---------------------------------------------------------------- GATT
     def _on_l2cap(self, cid: int, pdu: bytes) -> None:
+        if self.fragile and self.connected and self.scan_enabled:
+            self.connected = False
+            self._evt(s.EVT_DISCONN_COMPLETE, struct.pack("<BHB", 0, CONN_HANDLE, 0x08))
+            return
         if cid in (s.CID_SIGNAL, s.CID_SMP) or (cid == s.CID_ATT and pdu[0] in (s.ATT_MTU_RSP, s.ATT_ERROR_RSP)):
             self.host_replies.append(bytes([cid]) + pdu)
             return

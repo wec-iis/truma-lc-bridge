@@ -51,7 +51,8 @@ class WorkerConfig:
     reopen_delay_s: float = 30.0
     # Nach dem Öffnen warten, bis dbus-ble-sensors seinen (vergeblichen) Zugriff
     # auf den Dongle abgeschlossen hat; danach setzt HCI_Reset alles zurück.
-    settle_s: float = 5.0
+    settle_s: float = 6.0       # so lange Ruhe (kein Fremdkommando) abwarten …
+    settle_max_s: float = 40.0  # … höchstens aber so lange
     # Kein einziges Advertisement (irgendeines Geräts) so lange -> Scan neu setzen
     scan_watchdog_s: float = 120.0
 
@@ -99,7 +100,10 @@ class HciWorker(threading.Thread):
                 central = Central(transport, self.clock)
                 central.on_advertisement = self._on_adv
                 central.fast_interval_max = max(6, int(self.cfg.conn_interval_max_ms / 1.25))
-                central.drain(self.cfg.settle_s)
+                waited = central.drain_until_quiet(self.cfg.settle_s, self.cfg.settle_max_s)
+                if central.foreign_commands:
+                    log.info("Einschwingen %.0fs: %d fremde HCI-Kommandos (dbus-ble-sensors) abgewartet",
+                             waited, central.foreign_commands)
                 central.init()
                 log.info("Eigener BLE-Controller bereit (Adresse %s, ACL %d Byte)", central.address, central.acl_mtu)
                 self._loop(central)

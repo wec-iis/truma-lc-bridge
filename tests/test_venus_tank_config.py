@@ -125,3 +125,14 @@ def test_trigger_mode_parsing(tmp_path, value, mode):
     ini = tmp_path / "c.ini"
     ini.write_text(f"[radio]\ntransport = bluez\ntrigger_measurement = {value}\n[bottle:x]\naddress=aa:bb:cc:dd:ee:ff\n")
     assert config.load(str(ini)).radio.trigger_mode == mode
+
+
+@pytest.mark.parametrize("second", [
+    "[bottle:b]\naddress=aa:bb:cc:dd:ee:ff\ndevice_instance=41\n",   # gleiche MAC
+    "[bottle:b]\naddress=11:22:33:44:55:66\ndevice_instance=40\n",   # gleiche Instanz
+])
+def test_config_rejects_duplicate_bottles(tmp_path, second):
+    ini = tmp_path / "c.ini"
+    ini.write_text("[radio]\ntransport = bluez\n[bottle:a]\naddress=aa:bb:cc:dd:ee:ff\ndevice_instance=40\n" + second)
+    with pytest.raises(ValueError):
+        config.load(str(ini))

@@ -126,6 +126,10 @@ python3 /data/truma-lc-bridge/tools/lc_probe.py who
 
 Die App oder ein iNet-X-Panel dürfen nicht gleichzeitig verbunden sein, denn der Sensor erlaubt nur eine Verbindung.
 
+## Zwei (oder mehr) Gasflaschen
+
+Je Flasche ein Abschnitt `[bottle:<id>]` in `/data/truma-lc/truma-lc.ini`; eine auskommentierte Vorlage `[bottle:rechts]` steht in `config/truma-lc.example.ini`. Jede Flasche wird ein eigener Venus-Tank mit eigenem Taster. Beide Sensoren laufen über denselben Dongle und werden nacheinander abgefragt. Doppelte MAC-Adressen oder Device-Instanzen weist die Konfigurationsprüfung zurück.
+
 ## Messung per Knopfdruck
 
 Bei langen Abfrageintervallen lässt sich jederzeit eine **neue Ultraschallmessung** anstoßen. Sie läuft beim nächsten verbindbaren Advertisement des Sensors; im Feldtest kamen die nach 1–2 s.

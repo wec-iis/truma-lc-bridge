@@ -179,6 +179,8 @@ class Central:
         self._sent: dict[int, int] = {}
         self.foreign_commands = 0
         self.last_foreign_opcode: Optional[int] = None
+        self.last_foreign_at: Optional[float] = None
+        self.scan_overrides = 0
         self.on_foreign_command: Optional[Callable[[int], None]] = None
         self.last_advertisement_at: Optional[float] = None
         self.att_mtu = DEFAULT_MTU
@@ -200,9 +202,31 @@ class Central:
             return
         self.foreign_commands += 1
         self.last_foreign_opcode = opcode
+        self.last_foreign_at = self.clock()
         log.debug("Antwort auf fremdes HCI-Kommando 0x%04X", opcode)
+        if opcode in (OP_LE_SET_SCAN_ENABLE, OP_LE_SET_SCAN_PARAMS) and not self.scanning:
+            # Fremder Prozess (dbus-ble-sensors) hat evtl. einen Scan eingeschaltet, während wir
+            # verbunden sind oder bewusst nicht scannen. Scannen neben einer Verbindung stiehlt
+            # Funkzeit -> Feldtest 2026-12-02: Verbindungsabriss (0x08). Sofort wieder aus.
+            self.scan_overrides += 1
+            self._send_cmd(OP_LE_SET_SCAN_ENABLE, bytes([0, 0]))
         if self.on_foreign_command:
             self.on_foreign_command(opcode)
+
+    def drain_until_quiet(self, quiet_s: float = 6.0, max_s: float = 40.0) -> float:
+        """Einschwingen, bis quiet_s lang kein fremdes HCI-Kommando mehr ankam (max. max_s).
+
+        Hintergrund: Im User Channel verarbeitet der Kernel keine Antworten auf Raw-HCI-
+        Kommandos anderer Prozesse; ihr Kommandozähler wird erst nach HCI_CMD_TIMEOUT
+        (2 s, include/net/bluetooth/hci.h) zurückgesetzt. Fremde Kommandos tröpfeln deshalb
+        im 2-s-Takt ein (Feldtest: 6 Stück über ~12 s). Liefert die gewartete Zeit."""
+        start = self.clock()
+        while True:
+            now = self.clock()
+            last = self.last_foreign_at if self.last_foreign_at is not None else start
+            if now - last >= quiet_s or now - start >= max_s:
+                return now - start
+            self.pump(0.2)
 
     def drain(self, seconds: float) -> None:
         """Eingehende Pakete eine Zeit lang verarbeiten/verwerfen (Einschwingen nach dem Öffnen)."""

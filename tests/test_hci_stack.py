@@ -235,3 +235,57 @@ def test_energy_saving_second_measurement_no_trigger_no_mtu_no_discovery():
     assert not w.last_triggered and fake.trigger_writes == [p.TRIGGER_INIT, p.TRIGGER_MEASURE]
     assert fake.mtu_requests == mtu_first and fake.read_by_type_count == rbt_first
     assert sched.current_interval == 2 * 1800          # Wert unverändert -> Pause verdoppelt
+
+
+class TrickleTransport(TimedTransport):
+    """Fremde HCI-Kommandos tröpfeln im 2-s-Takt ein (Kernel HCI_CMD_TIMEOUT)."""
+
+    def __init__(self, inner, clock, times):
+        super().__init__(inner, clock)
+        self.times = sorted(times)
+
+    def read(self, timeout):
+        if self.times and self.clock.t >= self.times[0]:
+            self.times.pop(0)
+            self.inner.foreign_scan_enable()
+        return super().read(timeout)
+
+
+def test_drain_until_quiet_waits_for_trickle():
+    clock = Clock()
+    fake = FakeLevelControl()
+    c = s.Central(TrickleTransport(fake, clock, [0.5, 2.5, 4.5, 6.5, 8.5, 10.5]), clock)
+    waited = c.drain_until_quiet(6.0, 40.0)
+    assert c.foreign_commands == 6
+    assert 16.0 <= waited <= 17.5  # letztes Kommando bei 10,5 s + 6 s Ruhe
+
+
+def test_foreign_scan_during_connection_is_switched_off_and_link_survives():
+    clock = Clock()
+    fake = FakeLevelControl(fragile=True)
+    tr = TimedTransport(fake, clock)
+    c = s.Central(tr, clock)
+    c.init()
+    h = c.connect(fake.address, fake.address_type)
+    c.wait(0.5)                       # Anfragen des Sensors nach dem Verbinden abarbeiten
+    fake.foreign_scan_enable()        # dbus-ble-sensors schaltet mitten in der Verbindung Scan ein
+    c.wait(0.2)                       # wir sehen die fremde Antwort und schalten sofort ab
+    assert c.scan_overrides == 1 and not fake.scan_enabled
+    chars = c.discover_characteristics(h)   # fragiler Sensor würde bei aktivem Scan abreißen
+    assert p.UUID_MEASUREMENT in chars and fake.connected
+
+
+def test_worker_with_late_trickle_still_measures():
+    clock = Clock()
+    fake = FakeLevelControl(fragile=True)
+    # Fremdkommandos kommen genau in die Verbindungsphase (wie im Feld)
+    c = s.Central(TrickleTransport(fake, clock, [1.0, 1.5, 2.0, 2.5]), clock)
+    c.init()
+    sched = DeviceSchedule(EtiquetteConfig(jitter=0.0), clock=clock, rng=random.Random(0))
+    results, failures = [], []
+    w = HciWorker(lambda: None, [Target(fake.address, sched)], WorkerConfig(measure_wait_s=1.0),
+                  get_password=lambda a: None,
+                  on_reading=lambda a, r, rssi, pw: results.append(r),
+                  on_failure=lambda a, e: failures.append(e), clock=clock)
+    w.run_once(c, max_seconds=30)
+    assert not failures and results and results[0].percent == 73

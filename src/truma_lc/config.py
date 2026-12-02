@@ -34,7 +34,8 @@ class RadioConfig:
     trigger_min_interval_s: float = 21600.0
     measure_wait_s: float = 3.0
     adv_log_path: Optional[str] = None
-    settle_s: float = 5.0
+    settle_s: float = 6.0
+    settle_max_s: float = 40.0
     scan_watchdog_s: float = 120.0
 
 
@@ -79,6 +80,7 @@ def load(path: str) -> AppConfig:
         rc.measure_wait_s = r.getfloat("measure_wait_s", rc.measure_wait_s)
         rc.adv_log_path = (r.get("adv_log_path") or "").strip() or None
         rc.settle_s = r.getfloat("settle_s", rc.settle_s)
+        rc.settle_max_s = r.getfloat("settle_max_s", rc.settle_max_s)
         rc.scan_watchdog_s = r.getfloat("scan_watchdog_s", rc.scan_watchdog_s)
         if rc.scan_window_ms > rc.scan_interval_ms:
             raise ValueError("[radio] scan_window_ms darf nicht größer als scan_interval_ms sein")
@@ -107,6 +109,11 @@ def load(path: str) -> AppConfig:
         ))
     if not cfg.bottles:
         raise ValueError("keine [bottle:<id>]-Sektion konfiguriert")
+    for attr, label in (("address", "MAC-Adresse"), ("device_instance", "device_instance"), ("id", "Flaschen-ID")):
+        values = [getattr(b, attr) for b in cfg.bottles]
+        dupes = sorted({str(v) for v in values if values.count(v) > 1})
+        if dupes:
+            raise ValueError(f"{label} mehrfach vergeben: {', '.join(dupes)}")
     if cfg.radio.transport == "hci" and not (cfg.radio.adapter_address or cfg.radio.adapter_index is not None):
         raise ValueError("[radio] transport = hci braucht adapter_address (MAC des eigenen USB-Dongles)")
     return cfg

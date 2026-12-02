@@ -174,9 +174,9 @@ def _central(args):
     c = Central(UserChannel.open(a.index))
     c.fast_interval_max = max(6, int(getattr(args, "max_interval_ms", 30.0) / 1.25))
     # Einschwingen: dbus-ble-sensors öffnet den Dongle nach INDEX_REMOVED evtl. per Raw-HCI neu
-    c.drain(5.0)
+    waited = c.drain_until_quiet(6.0, 40.0)
     if c.foreign_commands:
-        print(f"Hinweis H12: {c.foreign_commands} fremde HCI-Antwort(en) während des Einschwingens "
+        print(f"Hinweis H12: {c.foreign_commands} fremde HCI-Antwort(en), {waited:.0f}s bis Ruhe "
               f"(letzte 0x{c.last_foreign_opcode:04X})", file=sys.stderr)
     c.init()
     _OPEN_CENTRALS.append(c)
@@ -460,18 +460,42 @@ def cmd_adv_check(args) -> None:
                 if rc4(key, field[off:])[:4] == probe:
                     stats["hits"].append((name, f"RC4 ab Offset {off} ergibt den Messwert"))
 
-    c.on_advertisement = on_adv
+    heard = {"n": 0, "devices": set()}
+    target_handler = on_adv
+
+    def on_any(adv):
+        heard["n"] += 1
+        heard["devices"].add(adv.address)
+        target_handler(adv)
+
+    c.on_advertisement = on_any
     c.start_scan(100, 100)
+    foreign = [c.foreign_commands]
     t0 = time.monotonic()
+    last_report = last_any = t0
+    seen_n = 0
     try:
         while time.monotonic() - t0 < args.seconds:
             c.pump(0.5)
+            _keep_scanning(c, foreign)
+            now = time.monotonic()
+            if heard["n"] != seen_n:
+                seen_n, last_any = heard["n"], now
+            elif now - last_any > 60:
+                print("Hinweis: 60 s gar kein Advertisement – Scan wird neu gesetzt", file=sys.stderr)
+                c.start_scan(100, 100, force=True)
+                last_any = now
+            if now - last_report > 60:
+                last_report = now
+                print(f"… {now - t0:.0f}s: {heard['n']} Advertisements von {len(heard['devices'])} Geräten, "
+                      f"davon Sensor {stats['adv']}", file=sys.stderr)
     except KeyboardInterrupt:
         pass
     finally:
         c.stop_scan(force=True)
         c.t.close()
-    print(f"\n{stats['adv']} Advertisements des Sensors, {len(stats['unique'])} verschiedene.")
+    print(f"\n{stats['adv']} Advertisements des Sensors, {len(stats['unique'])} verschiedene "
+          f"(insgesamt {heard['n']} von {len(heard['devices'])} Geräten gehört).")
     if stats["hits"]:
         print("TREFFER – Messwerte stecken offenbar im Advertisement (H1):")
         for name, what in sorted(set(stats["hits"])):
