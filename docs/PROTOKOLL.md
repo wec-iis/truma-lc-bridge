@@ -64,4 +64,4 @@ Handles können sich mit einer Firmware ändern. Der Dienst entdeckt sie deshalb
 Der Standard-Batteriewert (0x2A19, unverschlüsselt) stimmt mit Byte 3 des entschlüsselten Messwerts überein (39 %). Das bestätigt unabhängig vom Vorbild sowohl die Feldzuordnung als auch die Entschlüsselung (RC4-Schlüssel aus Passwort XOR „TRUMA“).
 
 ### Verbindungsparameter
-Der Sensor fordert nach dem Verbindungsaufbau ein Intervall von 15–1000 ms an (Latenz 0, Supervision-Timeout 10 s). Wird der Bereich unverändert übernommen, wählte der Controller im Test offenbar das langsame Ende: rund 2 s pro ATT-Zugriff und 34,6 s für eine komplette Sitzung mit Discovery und Geräteinfo. Seit Version 874ff3a+1 wählt der Stack das schnelle Ende (15–30 ms) innerhalb des angebotenen Bereichs.
+Der Sensor fordert nach dem Verbindungsaufbau ein Intervall von 15–1000 ms an (Latenz 0, Supervision-Timeout 10 s). Wird der Bereich unverändert übernommen, wählte der Controller im Test offenbar das langsame Ende: rund 2 s pro ATT-Zugriff und 34,6 s für eine komplette Sitzung mit Discovery und Geräteinfo. Seit Commit bb66097 wählt der Stack das schnelle Ende (15–30 ms) innerhalb des angebotenen Bereichs.
