@@ -88,7 +88,8 @@ class Service:
         factory = self._transport_factory or self._open_user_channel
         cfg = WorkerConfig(
             scan_interval_ms=rc.scan_interval_ms, scan_window_ms=rc.scan_window_ms,
-            connect_timeout_s=rc.connect_timeout_s, trigger_measurement=rc.trigger_measurement,
+            connect_timeout_s=rc.connect_timeout_s, trigger_mode=rc.trigger_mode,
+            trigger_min_interval_s=rc.trigger_min_interval_s,
             measure_wait_s=rc.measure_wait_s, adv_log_path=rc.adv_log_path,
             settle_s=rc.settle_s, scan_watchdog_s=rc.scan_watchdog_s,
         )
@@ -165,13 +166,16 @@ class Service:
         from .bluez_gatt import BluezGattReader
 
         rc = self.app.radio
-        reader = BluezGattReader(rc.adapter_address, rc.trigger_measurement, rc.measure_wait_s)
+        trigger = bottle.schedule.wants_trigger(rc.trigger_mode, rc.trigger_min_interval_s)
+        reader = BluezGattReader(rc.adapter_address, trigger, rc.measure_wait_s)
         addr = bottle.cfg.address
         try:
             with radio_lock() as held:
                 if not held:
                     raise TimeoutError("Funk-Sperre belegt")
                 reading, password = reader.read(addr, self.state.get_password(addr))
+            if trigger:
+                bottle.schedule.note_trigger()
             self.GLib.idle_add(self._bluez_done, bottle, reading, password, None)
         except Exception as exc:  # noqa: BLE001
             self.GLib.idle_add(self._bluez_done, bottle, None, None, exc)
@@ -179,7 +183,9 @@ class Service:
     def _bluez_done(self, bottle: Bottle, reading, password, exc) -> bool:
         self._busy.clear()
         if reading is not None:
-            bottle.schedule.note_success()
+            prev = self.state.device(bottle.cfg.address).get("last_plain")
+            changed = None if prev is None else prev[:6] != reading.plaintext_hex[:6]  # % + Gramm
+            bottle.schedule.note_success(changed)
             self.state.set_password(bottle.cfg.address, password)
             self._accept(bottle, reading, "bluez")
         else:

@@ -43,7 +43,8 @@ class WorkerConfig:
     scan_interval_ms: float = 100.0
     scan_window_ms: float = 30.0
     connect_timeout_s: float = 10.0
-    trigger_measurement: bool = True
+    trigger_mode: str = "auto"              # always | never | auto (Energie sparen)
+    trigger_min_interval_s: float = 21600.0  # auto: höchstens alle 6 h auslösen
     measure_wait_s: float = 3.0
     adv_log_path: Optional[str] = None  # Rohdaten-Log für Hypothese H1
     reopen_delay_s: float = 30.0
@@ -81,6 +82,7 @@ class HciWorker(threading.Thread):
         self.set_handles = set_handles or (lambda a, h: self._handles_mem.__setitem__(a, h) if h
                                            else self._handles_mem.pop(a, None))
         self.last_timings: dict[str, float] = {}
+        self._last_values: dict[str, tuple[int, int]] = {}
         self._stop = threading.Event()
         self._adv_log = open(cfg.adv_log_path, "a", encoding="utf-8") if cfg.adv_log_path else None
 
@@ -169,14 +171,20 @@ class HciWorker(threading.Thread):
             t = self.clock()
             handle = central.connect(addr, target.address_type, self.cfg.connect_timeout_s)
             timings["verbinden"] = self.clock() - t
-            t = self.clock()
-            central.exchange_mtu(handle)
-            timings["mtu"] = self.clock() - t
-            reading, password = self._session(central, handle, addr, timings)
+            trigger = sched.wants_trigger(self.cfg.trigger_mode, self.cfg.trigger_min_interval_s)
+            reading, password = self._session(central, handle, addr, timings, trigger)
+            if trigger:
+                sched.note_trigger()
             self.last_timings = timings
-            sched.note_success()
-            log.info("%s: Messung in %.1fs (RSSI %s, %s)", addr, self.clock() - t0, target.rssi,
-                     ", ".join(f"{k} {v:.1f}s" for k, v in timings.items()))
+            self.last_triggered = trigger
+            key = (reading.percent, reading.grams)
+            changed = self._last_values.get(addr) != key if addr in self._last_values else None
+            self._last_values[addr] = key
+            sched.note_success(changed)
+            log.info("%s: Messung in %.1fs (RSSI %s, Trigger %s, %s); nächste in ~%.0f min", addr,
+                     self.clock() - t0, target.rssi, "ja" if trigger else "nein",
+                     ", ".join(f"{k} {v:.1f}s" for k, v in timings.items()),
+                     (sched.current_interval or 0) / 60)
             self.on_reading(addr, reading, target.rssi, password)
         except Exception as exc:  # noqa: BLE001
             sched.note_failure()
@@ -193,12 +201,14 @@ class HciWorker(threading.Thread):
                 log.warning("Scan-Neustart fehlgeschlagen: %s", exc)
 
 
-    def _session(self, central: Central, handle: int, addr: str, timings: dict) -> tuple[Reading, bytes]:
+    def _session(self, central: Central, handle: int, addr: str, timings: dict,
+                 trigger: bool) -> tuple[Reading, bytes]:
         """Messung auf bestehender Verbindung; nutzt gecachte Handles, entdeckt bei Bedarf neu."""
         chars = self.get_handles(addr)
         from_cache = bool(chars) and UUID_PASSWORD in chars and UUID_MEASUREMENT in chars
         if not from_cache:
             t = self.clock()
+            central.exchange_mtu(handle)  # nur hier nötig: Discovery profitiert von großen Paketen
             found = central.discover_characteristics(handle)
             timings["discovery"] = self.clock() - t
             chars = {u: h for u, h in found.items() if u in (UUID_PASSWORD, UUID_MEASUREMENT, UUID_TRIGGER)}
@@ -206,22 +216,22 @@ class HciWorker(threading.Thread):
                 raise HciError("LevelControl-Charakteristiken fehlen – abweichende Firmware?")
             self.set_handles(addr, chars)
         try:
-            return self._read_values(central, handle, addr, chars, timings)
+            return self._read_values(central, handle, addr, chars, timings, trigger)
         except (AttError, ProtocolError) as exc:
             if not from_cache:
                 raise
             # Gecachte Handles evtl. veraltet (Firmware-Update) -> einmal neu entdecken
             log.warning("%s: gecachte Handles unbrauchbar (%s), neue Discovery", addr, exc)
             self.set_handles(addr, None)
-            return self._session(central, handle, addr, timings)
+            return self._session(central, handle, addr, timings, trigger)
 
     def _read_values(self, central: Central, handle: int, addr: str, chars: dict,
-                     timings: dict) -> tuple[Reading, bytes]:
+                     timings: dict, trigger: bool) -> tuple[Reading, bytes]:
         h_pw, h_meas = chars[UUID_PASSWORD], chars[UUID_MEASUREMENT]
         cached = self.get_password(addr)
         t = self.clock()
         password = cached if cached is not None else central.read(handle, h_pw)
-        if self.cfg.trigger_measurement and UUID_TRIGGER in chars:
+        if trigger and UUID_TRIGGER in chars:
             central.write_without_response(handle, chars[UUID_TRIGGER], bytes([TRIGGER_INIT]))
             central.wait(0.4)
             central.write_without_response(handle, chars[UUID_TRIGGER], bytes([TRIGGER_MEASURE]))

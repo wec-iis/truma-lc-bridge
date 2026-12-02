@@ -221,3 +221,17 @@ def test_param_update_uses_fast_end_of_range():
     assert c.param_requests == [(12, 800, 0, 1000)]
     _h, imin, imax, lat, to = fake.conn_update
     assert (imin, imax, lat, to) == (12, 24, 0, 1000)
+
+
+def test_energy_saving_second_measurement_no_trigger_no_mtu_no_discovery():
+    w, c, fake, sched, results, failures, saved = _worker(max_attempts_per_hour=100)
+    w.run_once(c, max_seconds=30)
+    assert fake.trigger_writes == [p.TRIGGER_INIT, p.TRIGGER_MEASURE] and w.last_triggered
+    mtu_first, rbt_first = fake.mtu_requests, fake.read_by_type_count
+
+    c.clock.t += sched.next_allowed - c.clock.t + 1   # regulär nächstes Intervall
+    w.run_once(c, max_seconds=30)
+    assert len(results) == 2 and not failures
+    assert not w.last_triggered and fake.trigger_writes == [p.TRIGGER_INIT, p.TRIGGER_MEASURE]
+    assert fake.mtu_requests == mtu_first and fake.read_by_type_count == rbt_first
+    assert sched.current_interval == 2 * 1800          # Wert unverändert -> Pause verdoppelt

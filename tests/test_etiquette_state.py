@@ -76,3 +76,33 @@ def test_state_roundtrip_and_no_rewrite(tmp_path):
     st.set_password("AA:BB:CC:DD:EE:FF", b"\x01\x02\x03\x04\x05")  # unverändert
     assert path.stat().st_mtime_ns == mtime
     assert StateStore(str(path)).get_password("AA:BB:CC:DD:EE:FF") == b"\x01\x02\x03\x04\x05"
+
+
+def test_adaptive_interval_doubles_until_max_and_resets_on_change():
+    s, c = sched(interval_s=1800, interval_max_s=7200)
+    intervals = []
+    for changed in (None, False, False, False, True):
+        s.note_success(changed)
+        intervals.append(s.current_interval)
+    assert intervals == [1800, 3600, 7200, 7200, 1800]
+
+
+def test_adaptive_can_be_disabled():
+    s, c = sched(interval_s=1800, interval_max_s=7200, adaptive=False)
+    s.note_success(None)
+    s.note_success(False)
+    assert s.current_interval == 1800
+
+
+def test_trigger_policy_auto():
+    s, c = sched()
+    assert s.wants_trigger("auto", 21600)            # erste Messung nach Start
+    s.note_trigger()
+    c.t += 600
+    assert not s.wants_trigger("auto", 21600)        # danach gespeicherten Wert lesen
+    s.request_now()
+    assert s.wants_trigger("auto", 21600)            # manuell -> immer frisch
+    s.manual_request = False
+    c.t += 21600
+    assert s.wants_trigger("auto", 21600)            # spätestens nach 6 h
+    assert s.wants_trigger("always", 21600) and not s.wants_trigger("never", 0)

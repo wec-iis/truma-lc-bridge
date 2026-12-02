@@ -17,6 +17,11 @@ Läuft auf Venus OS oder jedem Linux mit BlueZ + dbus-python + PyGObject.
 
   python3 lc_probe.py adapters
       Listet alle Bluetooth-Controller mit MAC und Bus (USB/UART).
+  python3 lc_probe.py adv-check --dongle 00:1A:7D:DA:71:13 AA:BB:CC:DD:EE:FF --seconds 900
+      Hypothese H1 (größte Energieersparnis): Stecken die Messwerte schon in den
+      Advertisements? Liest einmal Passwort + gespeicherten Messwert (ohne Trigger),
+      hört dann passiv zu und sucht den bekannten Messwert verschlüsselt/entschlüsselt
+      in jedem Advertisement des Sensors.
   python3 lc_probe.py who [--config /data/truma-lc/truma-lc.ini]
       Wer nutzt welchen Adapter? hci-Nummer, MAC, Bus, BlueZ (Powered/
       Discovering), dbus-ble-sensors (GUI-Liste), truma-lc-bridge-Dongle,
@@ -368,6 +373,101 @@ def cmd_hci_read(args) -> None:
     print("Hinweis: Der Dienst merkt sich die Handles; ab der 2. Messung entfällt die Discovery.")
 
 
+def _adv_fields(adv) -> list[tuple[str, bytes]]:
+    """Alle Datenfelder eines Advertisements, inkl. Hersteller-ID-Bytes."""
+    out = [("roh", adv.data)]
+    for cid, data in adv.manufacturer.items():
+        out.append((f"hersteller 0x{cid:04X}", cid.to_bytes(2, "little") + data))
+    for uuid, data in adv.service_data.items():
+        out.append((f"servicedaten {uuid[4:8]}", data))
+    return out
+
+
+def cmd_adv_check(args) -> None:
+    from truma_lc.protocol import UUID_MEASUREMENT, UUID_PASSWORD, derive_key, parse_plaintext, rc4
+
+    c = _central(args)
+    target = args.address.upper()
+    seen = {}
+
+    def first(adv):
+        if adv.address == target and adv.event_type in (0x00, 0x01):
+            seen.setdefault("adv", adv)
+
+    c.on_advertisement = first
+    c.start_scan(100, 100)
+    t = time.monotonic()
+    while "adv" not in seen and time.monotonic() - t < args.wait:
+        c.pump(0.5)
+    if "adv" not in seen:
+        c.t.close()
+        sys.exit("Sensor nicht gefunden")
+    c.stop_scan(force=True)
+    h = c.connect(target, seen["adv"].address_type, 15)
+    try:
+        c.exchange_mtu(h)
+        chars = c.discover_characteristics(h)
+        pw = c.read(h, chars[UUID_PASSWORD])
+        cipher = c.read(h, chars[UUID_MEASUREMENT])  # ohne Trigger: kein Ultraschall
+    finally:
+        c.disconnect(h)
+    key = derive_key(pw)
+    plain = rc4(key, cipher)
+    ref = parse_plaintext(plain)
+    probe = plain[:4]  # Füllstand, Gasmenge, Batterie
+    print(f"Referenz (ohne Trigger gelesen): {ref.percent} %, {ref.kg:.1f} kg, Batt {ref.battery} %, "
+          f"Klartext {plain.hex()}")
+    print(f"Höre {args.seconds}s passiv zu …\n")
+
+    stats = {"adv": 0, "unique": set(), "hits": []}
+    prev = {}
+
+    def on_adv(adv):
+        if adv.address != target:
+            return
+        stats["adv"] += 1
+        if adv.data in stats["unique"]:
+            return
+        stats["unique"].add(adv.data)
+        stamp = f"{time.monotonic() - t0:7.1f}s evt={adv.event_type} rssi={adv.rssi}"
+        print(f"{stamp} roh={adv.data.hex()}")
+        for name, field in _adv_fields(adv):
+            old = prev.get(name)
+            if old is not None and len(old) == len(field):
+                diff = [i for i in range(len(field)) if old[i] != field[i]]
+                if diff:
+                    print(f"          {name}: geänderte Byte-Positionen {diff}")
+            prev[name] = field
+            if cipher in field:
+                stats["hits"].append((name, "verschlüsselter Messwert unverändert enthalten"))
+            if plain[:4] in field:
+                stats["hits"].append((name, "Klartext-Messwert enthalten"))
+            for off in range(0, max(0, len(field) - 3)):
+                if rc4(key, field[off:])[:4] == probe:
+                    stats["hits"].append((name, f"RC4 ab Offset {off} ergibt den Messwert"))
+
+    c.on_advertisement = on_adv
+    c.start_scan(100, 100)
+    t0 = time.monotonic()
+    try:
+        while time.monotonic() - t0 < args.seconds:
+            c.pump(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        c.stop_scan(force=True)
+        c.t.close()
+    print(f"\n{stats['adv']} Advertisements des Sensors, {len(stats['unique'])} verschiedene.")
+    if stats["hits"]:
+        print("TREFFER – Messwerte stecken offenbar im Advertisement (H1):")
+        for name, what in sorted(set(stats["hits"])):
+            print(f"  {name}: {what}")
+    else:
+        print("Kein Treffer: Der aktuelle Messwert ließ sich in keinem Advertisement-Feld finden "
+              "(weder direkt noch mit dem GATT-Schlüssel per RC4 ab beliebigem Offset). "
+              "Andere Kodierungen sind damit nicht ausgeschlossen.")
+
+
 INFO_CHARS = [
     (0x2A29, "Hersteller"), (0x2A24, "Modell"), (0x2A25, "Seriennummer"),
     (0x2A27, "Hardware-Version"), (0x2A26, "Firmware-Version"), (0x2A28, "Software-Version"),
@@ -387,6 +487,12 @@ def main() -> None:
     g.add_argument("address")
     g.add_argument("--no-trigger", action="store_true")
     sub.add_parser("adapters")
+    ac = sub.add_parser("adv-check")
+    ac.add_argument("--dongle", required=True)
+    ac.add_argument("address")
+    ac.add_argument("--seconds", type=int, default=900)
+    ac.add_argument("--wait", type=int, default=600)
+    ac.add_argument("--allow-non-usb", action="store_true")
     w = sub.add_parser("who")
     w.add_argument("--config", default="/data/truma-lc/truma-lc.ini")
     hs = sub.add_parser("hci-scan")
@@ -404,7 +510,7 @@ def main() -> None:
     hr.add_argument("--info", action="store_true", help="Hersteller/Firmware/Batterie (Standard-GATT) lesen")
     hr.add_argument("--allow-non-usb", action="store_true")
     args = ap.parse_args()
-    {"scan": cmd_scan, "gatt": cmd_gatt, "adapters": cmd_adapters, "who": cmd_who,
+    {"scan": cmd_scan, "gatt": cmd_gatt, "adapters": cmd_adapters, "who": cmd_who, "adv-check": cmd_adv_check,
      "hci-scan": cmd_hci_scan, "hci-read": cmd_hci_read}[args.cmd](args)
 
 

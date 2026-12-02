@@ -27,7 +27,9 @@ from typing import Callable, Iterator, Optional
 
 @dataclass
 class EtiquetteConfig:
-    interval_s: float = 1800.0          # reguläres Messintervall
+    interval_s: float = 1800.0          # Messintervall, solange sich der Füllstand ändert
+    interval_max_s: float = 10800.0     # längstes Intervall bei unverändertem Füllstand
+    adaptive: bool = True               # Intervall bei unverändertem Wert verdoppeln
     adv_fresh_s: float = 10.0           # Advertisement darf max. so alt sein
     require_advertisement: bool = True  # False: auch "blind" verbinden
     backoff_initial_s: float = 60.0
@@ -48,6 +50,8 @@ class DeviceSchedule:
     failures: int = 0
     attempts: list[float] = field(default_factory=list)
     manual_request: bool = False
+    current_interval: Optional[float] = None
+    last_trigger: Optional[float] = None
 
     def note_advertisement(self) -> None:
         self.last_adv = self.clock()
@@ -78,12 +82,36 @@ class DeviceSchedule:
     def note_attempt(self) -> None:
         self.attempts.append(self.clock())
 
-    def note_success(self) -> None:
+    def wants_trigger(self, mode: str, min_interval_s: float) -> bool:
+        """Soll diese Messung die Ultraschallmessung aktiv auslösen?
+
+        mode: "always" | "never" | "auto". "auto" löst aus bei manueller Anforderung,
+        bei der ersten Messung nach dem Start und danach höchstens alle min_interval_s.
+        Hintergrund: Die Ultraschallmessung ist vermutlich der größte Energieverbraucher
+        des Sensors (aus dem Messprinzip abgeleitet, nicht vermessen)."""
+        if mode == "always":
+            return True
+        if mode == "never":
+            return False
+        if self.manual_request or self.last_trigger is None:
+            return True
+        return self.clock() - self.last_trigger >= min_interval_s
+
+    def note_trigger(self) -> None:
+        self.last_trigger = self.clock()
+
+    def note_success(self, changed: Optional[bool] = None) -> None:
+        """changed=False (Füllstand unverändert) verlängert bei adaptive das Intervall."""
         now = self.clock()
         self.failures = 0
         self.last_success = now
         self.manual_request = False
-        self.next_allowed = now + self._jittered(self.cfg.interval_s)
+        base = self.cfg.interval_s
+        if self.cfg.adaptive and changed is False and self.current_interval is not None:
+            self.current_interval = min(self.cfg.interval_max_s, self.current_interval * 2)
+        else:
+            self.current_interval = base
+        self.next_allowed = now + self._jittered(self.current_interval)
 
     def note_failure(self) -> None:
         now = self.clock()

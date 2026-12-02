@@ -104,3 +104,10 @@ def test_config_rejects(tmp_path, radio):
     ini.write_text(f"[radio]\n{radio}\n[bottle:x]\naddress=aa:bb:cc:dd:ee:ff\n")
     with pytest.raises(ValueError):
         config.load(str(ini))
+
+
+@pytest.mark.parametrize("value,mode", [("auto", "auto"), ("yes", "always"), ("no", "never"), ("Always", "always")])
+def test_trigger_mode_parsing(tmp_path, value, mode):
+    ini = tmp_path / "c.ini"
+    ini.write_text(f"[radio]\ntransport = bluez\ntrigger_measurement = {value}\n[bottle:x]\naddress=aa:bb:cc:dd:ee:ff\n")
+    assert config.load(str(ini)).radio.trigger_mode == mode

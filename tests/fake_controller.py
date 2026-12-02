@@ -156,6 +156,7 @@ class FakeLevelControl:
             return
         op = pdu[0]
         if op == s.ATT_MTU_REQ:
+            self.mtu_requests = getattr(self, "mtu_requests", 0) + 1
             client = struct.unpack_from("<H", pdu, 1)[0]
             if self.server_mtu is None:  # Gerät ohne MTU-Austausch
                 self._acl(s.CID_ATT, struct.pack("<BBHB", s.ATT_ERROR_RSP, op, 0, s.ATT_ERR_REQ_NOT_SUPPORTED))

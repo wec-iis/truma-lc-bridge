@@ -30,7 +30,7 @@ Einschränkungen: nur **eine** gleichzeitige Verbindung; der Sensor advertised n
 
 ## Feldbeobachtung 2026-12-02 (Sensor des Nutzers, Firmware-Version unbekannt)
 
-Adresstyp *public*. Messung ohne Pairing lesbar. Klartext `141600270170c000` → 20 %, 2,2 kg (passt rechnerisch zu einer 11-kg-Flasche), Batterie 39 %, 1 °C, Qualität 3. Ob die Werte mit der Truma-App übereinstimmen, ist noch nicht verglichen.
+Adresstyp *public*. Messung ohne Pairing lesbar. Klartext `141600270170c000` → 20 %, 2,2 kg (passt rechnerisch zu einer 11-kg-Flasche), Batterie 39 %, 1 °C, Qualität 3. Die Werte stimmen laut Nutzer mit der Truma-App überein (2026-12-02). Der Rohwert war bei drei Sitzungen mit Trigger identisch (`d9f0f464…`). Unverändert sind auch Byte 5 (`0x70`) und Byte 7 (`0x00`) des Klartexts; ihre Bedeutung ist unbekannt (H14).
 
 GATT-Tabelle (Value-Handles), per `lc_probe.py hci-read` ermittelt:
 

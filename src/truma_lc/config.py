@@ -29,7 +29,8 @@ class RadioConfig:
     scan_interval_ms: float = 100.0
     scan_window_ms: float = 30.0
     connect_timeout_s: float = 10.0
-    trigger_measurement: bool = True
+    trigger_mode: str = "auto"              # always | never | auto
+    trigger_min_interval_s: float = 21600.0
     measure_wait_s: float = 3.0
     adv_log_path: Optional[str] = None
     settle_s: float = 5.0
@@ -71,7 +72,8 @@ def load(path: str) -> AppConfig:
         rc.scan_interval_ms = r.getfloat("scan_interval_ms", rc.scan_interval_ms)
         rc.scan_window_ms = r.getfloat("scan_window_ms", rc.scan_window_ms)
         rc.connect_timeout_s = r.getfloat("connect_timeout_s", rc.connect_timeout_s)
-        rc.trigger_measurement = r.getboolean("trigger_measurement", rc.trigger_measurement)
+        rc.trigger_mode = _trigger_mode(r.get("trigger_measurement", rc.trigger_mode))
+        rc.trigger_min_interval_s = r.getfloat("trigger_min_interval_s", rc.trigger_min_interval_s)
         rc.measure_wait_s = r.getfloat("measure_wait_s", rc.measure_wait_s)
         rc.adv_log_path = (r.get("adv_log_path") or "").strip() or None
         rc.settle_s = r.getfloat("settle_s", rc.settle_s)
@@ -82,6 +84,10 @@ def load(path: str) -> AppConfig:
     if cp.has_section("schedule"):
         s, e = cp["schedule"], cfg.etiquette
         e.interval_s = s.getfloat("interval_s", e.interval_s)
+        e.interval_max_s = s.getfloat("interval_max_s", e.interval_max_s)
+        e.adaptive = s.getboolean("adaptive_interval", e.adaptive)
+        if e.interval_max_s < e.interval_s:
+            raise ValueError("[schedule] interval_max_s darf nicht kleiner als interval_s sein")
         e.adv_fresh_s = s.getfloat("adv_fresh_s", e.adv_fresh_s)
         e.require_advertisement = s.getboolean("require_advertisement", e.require_advertisement)
         e.backoff_initial_s = s.getfloat("backoff_initial_s", e.backoff_initial_s)
@@ -102,3 +108,14 @@ def load(path: str) -> AppConfig:
     if cfg.radio.transport == "hci" and not (cfg.radio.adapter_address or cfg.radio.adapter_index is not None):
         raise ValueError("[radio] transport = hci braucht adapter_address (MAC des eigenen USB-Dongles)")
     return cfg
+
+
+def _trigger_mode(value: str) -> str:
+    v = value.strip().lower()
+    if v in ("auto",):
+        return "auto"
+    if v in ("yes", "true", "on", "1", "always", "immer"):
+        return "always"
+    if v in ("no", "false", "off", "0", "never", "nie"):
+        return "never"
+    raise ValueError("[radio] trigger_measurement muss auto, always (yes) oder never (no) sein")

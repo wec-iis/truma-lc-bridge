@@ -56,6 +56,22 @@ flowchart LR
 - dbus-ble-sensors: nutzt ohnehin alle Adapter, die BlueZ nicht exklusiv entzogen sind. Keine Änderung möglich oder nötig (siehe ADR-001 zu Fremdzugriffen).
 - Kontrolle nach jedem Reboot: `tools/lc_probe.py who`.
 
+## ADR-008 – Energiesparen beim Sensor
+**Status:** angenommen (2026-12-02, Anlass: Sensorbatterie sinkt spürbar; Kälte ist eine mögliche Mitursache)
+**Grundlage:** Herstellerangaben zum Energiebedarf liegen nicht vor. Die Rangfolge unten ist aus dem Messprinzip (Ultraschall) und allgemeinem BLE-Verhalten **abgeleitet, nicht gemessen**.
+
+| Rang | Verbraucher beim Sensor | Maßnahme |
+|------|------------------------|----------|
+| 1 | aktiv ausgelöste Ultraschallmessung (Trigger) | `trigger_measurement = auto`: nur nach Start, bei `/Truma/MeasureNow` und höchstens alle 6 h; sonst den gespeicherten Wert lesen (Vorbild: bei **jeder** Abfrage) |
+| 2 | Anzahl Verbindungen | adaptives Intervall 30 min → bis 3 h bei unverändertem Füllstand; Rückfall auf 30 min bei Änderung |
+| 3 | Dauer/Funkereignisse je Verbindung | Handle-Cache (keine Discovery), Passwort-Cache, MTU-Austausch nur bei Discovery, schnelles Verbindungsintervall nur innerhalb des vom Sensor angebotenen Bereichs. Ohne Trigger: verbinden + 1 Lesezugriff + trennen |
+| – | Scan-Antworten | Scan ist passiv: Der Sensor muss keine Scan-Responses senden |
+| – | fehlgeschlagene Versuche | nur nach frischem verbindbarem Advertisement, Backoff, Stundenbudget |
+
+**Größte offene Chance:** H1, Messwerte direkt aus den Advertisements, also ganz ohne Verbindung. Prüfwerkzeug: `lc_probe.py adv-check`.
+
+**Offenes Risiko:** Misst der Sensor ohne Trigger nie selbst (H4), wäre der gelesene Wert bis zu 6 h alt. Das prüft der Feldtest im Verifikationsplan; `trigger_min_interval_s` ist einstellbar.
+
 ## ADR-002 – Venus-Dienst ohne Fremdpakete
 Laufzeit: Python-Standardbibliothek (inkl. `ctypes` für den User-Channel-`bind()`) plus das auf Venus vorhandene `dbus-python`, `gi` und `velib_python`. Kein `pip`/`opkg` beim Boot (vgl. B7). Installation unter `/data`, Boot-Hook in `/data/rc.local` (Muster aus VenusOS_BLE).
 
