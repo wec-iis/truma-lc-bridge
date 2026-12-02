@@ -216,6 +216,7 @@ def test_fast_interval(req, expected):
 def test_param_update_uses_fast_end_of_range():
     fake, c, _ = make()
     c.init()
+    c.param_policy = "fast"
     h = c.connect(fake.address, fake.address_type)
     c.wait(0.5)
     assert c.param_requests == [(12, 800, 0, 1000)]
@@ -344,3 +345,26 @@ def test_foreign_scan_enable_while_scanning_does_not_cause_restart_churn():
         fake.foreign_scan_enable()   # Scan läuft schon: harmlos
         w.run_once(c, max_seconds=10)
     assert w.scan_restarts == before
+
+
+def test_param_policy_keep_avoids_interval_change_when_current_fits():
+    fake, c, _ = make()
+    c.init()
+    assert c.param_policy == "keep"
+    c.connect(fake.address, fake.address_type)   # Fake: Intervall 30 ms, Sensor bietet 15–1000 ms
+    c.wait(0.5)
+    assert c.conn_interval == 24 and not hasattr(fake, "conn_update")
+    sig = [r for r in fake.host_replies if r[0] == s.CID_SIGNAL]
+    assert sig and sig[-1][1] == 0x13 and struct.unpack_from("<H", sig[-1], 5)[0] == 0x0001  # abgelehnt
+    assert any("kein Wechsel" in t for _, t in c.timeline)
+
+
+def test_param_policy_keep_changes_when_current_outside_range():
+    fake, c, _ = make()
+    c.init()
+    c.connect(fake.address, fake.address_type)
+    c.conn_interval = 4                          # angenommen: aktuelles Intervall zu schnell für den Sensor
+    fake.out.clear()
+    fake._acl(s.CID_SIGNAL, struct.pack("<BBHHHHH", 0x12, 9, 8, 12, 800, 0, 1000))
+    c.wait(0.3)
+    assert fake.conn_update[1:3] == (12, 24)

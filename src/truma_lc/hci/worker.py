@@ -44,6 +44,7 @@ class WorkerConfig:
     scan_window_ms: float = 30.0
     connect_timeout_s: float = 10.0
     conn_interval_max_ms: float = 30.0      # Obergrenze beim Annehmen der Sensor-Wunschparameter
+    conn_param_policy: str = "keep"         # keep | fast | accept
     trigger_mode: str = "auto"              # always | never | auto (Energie sparen)
     trigger_min_interval_s: float = 21600.0  # auto: höchstens alle 6 h auslösen
     measure_wait_s: float = 3.0
@@ -103,6 +104,7 @@ class HciWorker(threading.Thread):
                 central = Central(transport, self.clock)
                 central.on_advertisement = self._on_adv
                 central.fast_interval_max = max(6, int(self.cfg.conn_interval_max_ms / 1.25))
+                central.param_policy = self.cfg.conn_param_policy
                 waited = central.drain_until_quiet(self.cfg.settle_s, self.cfg.settle_max_s)
                 if central.foreign_commands:
                     log.info("Einschwingen %.0fs: %d fremde HCI-Kommandos (dbus-ble-sensors) abgewartet",
@@ -212,6 +214,9 @@ class HciWorker(threading.Thread):
             self.on_reading(addr, reading, target.rssi, password)
         except Exception as exc:  # noqa: BLE001
             sched.note_failure()
+            start = t0
+            log.warning("%s: Ablauf vor dem Fehler:\n%s", addr, "\n".join(
+                f"  {ts - start:+6.2f}s  {txt}" for ts, txt in central.timeline if ts >= start - 12))
             self.on_failure(addr, exc)
         finally:
             if handle is not None:

@@ -173,6 +173,7 @@ def _central(args):
     print(f"Übernehme {a.name} ({a.address}, {a.bus}) exklusiv …", file=sys.stderr)
     c = Central(UserChannel.open(a.index))
     c.fast_interval_max = max(6, int(getattr(args, "max_interval_ms", 30.0) / 1.25))
+    c.param_policy = getattr(args, "param_policy", "keep")
     # Einschwingen: dbus-ble-sensors öffnet den Dongle nach INDEX_REMOVED evtl. per Raw-HCI neu
     waited = c.drain_until_quiet(6.0, 40.0)
     if c.foreign_commands:
@@ -430,7 +431,9 @@ def _adv_fields(adv) -> list[tuple[str, bytes]]:
 
 
 def cmd_adv_check(args) -> None:
-    from truma_lc.protocol import UUID_MEASUREMENT, UUID_PASSWORD, derive_key, parse_plaintext, rc4
+    from truma_lc.hci.stack import HciError
+    from truma_lc.protocol import (UUID_MEASUREMENT, UUID_PASSWORD, derive_key, parse_plaintext,
+                                   plausibility_errors, rc4)
 
     c = _central(args)
     target = args.address.upper()
@@ -448,25 +451,57 @@ def cmd_adv_check(args) -> None:
     if "adv" not in seen:
         c.t.close()
         sys.exit("Sensor nicht gefunden")
-    t_learn = time.monotonic()
-    while c.foreign_period() is None and time.monotonic() - t_learn < 45:
-        c.pump(0.5)  # Takt der Fremdkommandos lernen (max. 45 s)
-    _phase_lock(c)
-    c.stop_scan(force=True)
-    h = c.connect(target, seen["adv"].address_type, 15)
-    try:
-        c.exchange_mtu(h)
-        chars = c.discover_characteristics(h)
-        pw = c.read(h, chars[UUID_PASSWORD])
-        cipher = c.read(h, chars[UUID_MEASUREMENT])  # ohne Trigger: kein Ultraschall
-    finally:
-        c.disconnect(h)
-    key = derive_key(pw)
-    plain = rc4(key, cipher)
-    ref = parse_plaintext(plain)
-    probe = plain[:4]  # Füllstand, Gasmenge, Batterie
-    print(f"Referenz (ohne Trigger gelesen): {ref.percent} %, {ref.kg:.1f} kg, Batt {ref.battery} %, "
-          f"Klartext {plain.hex()}")
+    pw, plain = None, None
+    if args.password:
+        pw = bytes.fromhex(args.password)
+    elif os.path.exists(args.state):
+        try:
+            import json
+
+            hexpw = json.load(open(args.state)).get("devices", {}).get(target, {}).get("password")
+            pw = bytes.fromhex(hexpw) if hexpw else None
+            if pw:
+                print(f"Passwort aus {args.state} übernommen – keine Verbindung nötig.", file=sys.stderr)
+        except Exception:  # noqa: BLE001
+            pw = None
+    if not args.no_reference:
+        t_learn = time.monotonic()
+        while c.foreign_period() is None and time.monotonic() - t_learn < 45:
+            c.pump(0.5)  # Takt der Fremdkommandos lernen (max. 45 s)
+        _phase_lock(c)
+        c.stop_scan(force=True)
+        h = None
+        try:
+            h = c.connect(target, seen["adv"].address_type, 15)
+            c.exchange_mtu(h)
+            chars = c.discover_characteristics(h)
+            if pw is None:
+                pw = c.read(h, chars[UUID_PASSWORD])
+            cipher = c.read(h, chars[UUID_MEASUREMENT])  # ohne Trigger: kein Ultraschall
+            plain = rc4(derive_key(pw), cipher)
+        except HciError as exc:
+            starts = [ts for ts, txt in c.timeline if "Verbindungsaufbau" in txt]
+            t_ref = starts[-1] if starts else 0
+            print(f"Referenzmessung gescheitert ({exc}) – höre trotzdem zu.", file=sys.stderr)
+            print("  Ablauf:\n" + "\n".join(f"    {ts - t_ref:+6.2f}s  {txt}" for ts, txt in c.timeline
+                                           if ts >= t_ref - 12), file=sys.stderr)
+        finally:
+            if h is not None:
+                try:
+                    c.disconnect(h)
+                except HciError:
+                    pass
+    key = derive_key(pw) if pw else None
+    probe = plain[:4] if plain else None
+    cipher = rc4(key, plain) if (key and plain) else None
+    if plain:
+        ref = parse_plaintext(plain)
+        print(f"Referenz (ohne Trigger gelesen): {ref.percent} %, {ref.kg:.1f} kg, Batt {ref.battery} %, "
+              f"Klartext {plain.hex()}")
+    elif key:
+        print("Keine Referenz: Suche nach plausibel entschlüsselbaren Feldern mit bekanntem Schlüssel.")
+    else:
+        print("Weder Referenz noch Passwort: nur Rohdaten und wechselnde Bytes werden gezeigt.")
     print(f"Höre {args.seconds}s {'aktiv' if args.active else 'passiv'} zu …\n")
 
     stats = {"adv": 0, "unique": set(), "hits": []}
@@ -489,13 +524,24 @@ def cmd_adv_check(args) -> None:
                 if diff:
                     print(f"          {name}: geänderte Byte-Positionen {diff}")
             prev[name] = field
-            if cipher in field:
+            if cipher and cipher in field:
                 stats["hits"].append((name, "verschlüsselter Messwert unverändert enthalten"))
-            if plain[:4] in field:
+            if probe and probe in field:
                 stats["hits"].append((name, "Klartext-Messwert enthalten"))
-            for off in range(0, max(0, len(field) - 3)):
-                if rc4(key, field[off:])[:4] == probe:
-                    stats["hits"].append((name, f"RC4 ab Offset {off} ergibt den Messwert"))
+            if key:
+                for off in range(0, max(0, len(field) - 4)):
+                    dec = rc4(key, field[off:])
+                    if probe is not None:
+                        if dec[:4] == probe:
+                            stats["hits"].append((name, f"RC4 ab Offset {off} ergibt den Messwert"))
+                    else:
+                        try:
+                            cand = parse_plaintext(dec[:8])
+                        except Exception:  # noqa: BLE001
+                            continue
+                        if not plausibility_errors(cand) and cand.grams > 0:
+                            stats["hits"].append((name, f"RC4 ab Offset {off} plausibel: {cand.percent} %, "
+                                                        f"{cand.kg:.1f} kg, Batt {cand.battery} %"))
 
     heard = {"n": 0, "devices": set()}
     target_handler = on_adv
@@ -570,9 +616,15 @@ def main() -> None:
     ac.add_argument("address")
     ac.add_argument("--seconds", type=int, default=900)
     ac.add_argument("--wait", type=int, default=600)
+    ac.add_argument("--password", help="Sensor-Passwort (hex), falls bekannt")
+    ac.add_argument("--state", default="/data/truma-lc/state.json",
+                    help="Zustandsdatei des Dienstes (Passwort wird dort gesucht)")
+    ac.add_argument("--no-reference", action="store_true", help="keine Verbindung, nur zuhören")
     ac.add_argument("--active", action="store_true",
                     help="aktiver Scan: auch Scan-Antworten (SCAN_RSP) prüfen – kostet Sensorenergie, kurz halten")
     ac.add_argument("--allow-non-usb", action="store_true")
+    ac.add_argument("--param-policy", choices=("keep", "fast", "accept"), default="keep",
+                    help="Umgang mit dem Intervallwunsch des Sensors (Default keep = kein Wechsel)")
     ac.add_argument("--max-interval-ms", type=float, default=30.0,
                     help="Obergrenze Verbindungsintervall beim Annehmen der Sensor-Wünsche (Default 30)")
     w = sub.add_parser("who")
@@ -591,6 +643,8 @@ def main() -> None:
     hr.add_argument("--list", action="store_true", help="alle Charakteristiken auflisten")
     hr.add_argument("--info", action="store_true", help="Hersteller/Firmware/Batterie (Standard-GATT) lesen")
     hr.add_argument("--allow-non-usb", action="store_true")
+    hr.add_argument("--param-policy", choices=("keep", "fast", "accept"), default="keep",
+                    help="Umgang mit dem Intervallwunsch des Sensors (Default keep = kein Wechsel)")
     hr.add_argument("--max-interval-ms", type=float, default=30.0,
                     help="Obergrenze Verbindungsintervall beim Annehmen der Sensor-Wünsche (Default 30)")
     args = ap.parse_args()
@@ -604,17 +658,23 @@ def main() -> None:
             handlers[args.cmd](args)
             return
         except HciError as exc:
-            diag = []
+            diag, timeline = [], ""
             for c in _OPEN_CENTRALS:
                 for imin, imax, lat, to in c.param_requests:
                     diag.append(f"Sensor bot {imin * 1.25:.1f}–{imax * 1.25:.1f} ms an")
                 for imin, imax, _l, _t in c.applied_params:
                     diag.append(f"gewählt {imin * 1.25:.1f}–{imax * 1.25:.1f} ms")
-                diag.append(f"ATT-MTU {c.att_mtu}, fremde HCI-Antworten {c.foreign_commands}")
+                diag.append(f"ATT-MTU {c.att_mtu}, fremde HCI-Antworten {c.foreign_commands}, "
+                            f"Strategie {c.param_policy}")
+                starts = [ts for ts, txt in c.timeline if "Verbindungsaufbau" in txt]
+                t_ref = starts[-1] if starts else (c.timeline[0][0] if c.timeline else 0)
+                timeline = "\n".join(f"    {ts - t_ref:+6.2f}s  {txt}" for ts, txt in c.timeline
+                                      if ts >= t_ref - 12)
             _close_all()
             print(f"\nFehler (Versuch {attempt}/{attempts}): {exc}", file=sys.stderr)
             if diag:
                 print("  " + "; ".join(diag), file=sys.stderr)
+                print("  Ablauf (relativ zum Verbindungsaufbau):\n" + timeline, file=sys.stderr)
             if attempt < attempts:
                 print("Zweiter Versuch in 5 s …\n", file=sys.stderr)
                 time.sleep(5)

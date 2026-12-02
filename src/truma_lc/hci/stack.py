@@ -190,11 +190,17 @@ class Central:
         self.param_requests: list[tuple[int, int, int, int]] = []  # (min, max, Latenz, Timeout) je Anfrage
         self.applied_params: list[tuple[int, int, int, int]] = []
         self.fast_interval_max = 24  # 30 ms in 1,25-ms-Einheiten
+        self.param_policy = "keep"   # keep | fast | accept (siehe _on_signal)
+        self.conn_interval: Optional[int] = None
+        self.timeline: list[tuple[float, str]] = []  # Ablaufprotokoll zur Fehlersuche
 
     # ------------------------------------------------------------ low level
     def _send_cmd(self, opcode: int, params: bytes = b"") -> None:
         self._sent[opcode] = self._sent.get(opcode, 0) + 1
         self.t.write(struct.pack("<BHB", PKT_CMD, opcode, len(params)) + params)
+
+    def note(self, text: str) -> None:
+        self.timeline = (self.timeline + [(self.clock(), text)])[-60:]
 
     def _cmd_result(self, opcode: int, ret: bytes) -> None:
         if self._sent.get(opcode, 0) > 0:
@@ -205,6 +211,7 @@ class Central:
         self.last_foreign_opcode = opcode
         self.last_foreign_at = self.clock()
         self.foreign_times = (self.foreign_times + [self.last_foreign_at])[-8:]
+        self.note(f"fremdes HCI-Kommando 0x{opcode:04X}" + ("" if self.scanning else " (eigener Scan aus)"))
         log.debug("Antwort auf fremdes HCI-Kommando 0x%04X", opcode)
         if opcode in (OP_LE_SET_SCAN_ENABLE, OP_LE_SET_SCAN_PARAMS) and not self.scanning:
             # Fremder Prozess (dbus-ble-sensors) hat evtl. einen Scan eingeschaltet, während wir
@@ -299,11 +306,23 @@ class Central:
             handle = struct.unpack_from("<H", p, 1)[0] & 0x0FFF
             self._disconnected.add(handle)
             self.disconnect_reasons[handle] = p[3]
+            self.note(f"Verbindung getrennt, Grund 0x{p[3]:02X} ({DISCONNECT_REASONS.get(p[3], '?')})")
             log.debug("Verbindung 0x%03X getrennt, Grund 0x%02X", handle, p[3])
         elif code == EVT_LE_META and p:
             sub = p[0]
             if sub == LE_CONN_COMPLETE and len(p) >= 4:
                 self._conn_complete = (p[1], struct.unpack_from("<H", p, 2)[0] & 0x0FFF)
+                if len(p) >= 18:
+                    self.conn_interval = struct.unpack_from("<H", p, 12)[0]
+                if p[1] == 0:
+                    self.note("Verbindung aufgebaut"
+                              + (f", Intervall {self.conn_interval * 1.25:.1f} ms" if self.conn_interval else ""))
+                else:
+                    self.note(f"Verbindungsaufbau beendet ohne Verbindung (Status 0x{p[1]:02X})")
+            elif sub == 0x03 and len(p) >= 10:  # LE Connection Update Complete
+                self.conn_interval = struct.unpack_from("<H", p, 4)[0]
+                self.note(f"Intervallwechsel abgeschlossen: Status 0x{p[1]:02X}, "
+                          f"{self.conn_interval * 1.25:.1f} ms")
             elif sub == LE_ADV_REPORT:
                 self._on_adv_report(p[1:])
 
@@ -392,15 +411,26 @@ class Central:
         if code == 0x12 and len(pdu) >= 12:  # Connection Parameter Update Request
             imin, imax, lat, to = struct.unpack_from("<HHHH", pdu, 4)
             self.param_requests.append((imin, imax, lat, to))
-            log.debug("Sensor wünscht Verbindungsintervall %.1f–%.1f ms, Latenz %d, Timeout %d ms",
-                      imin * 1.25, imax * 1.25, lat, to * 10)
+            self.note(f"Sensor wünscht Intervall {imin * 1.25:.1f}–{imax * 1.25:.1f} ms, Timeout {to * 10} ms")
+            policy = self.param_policy
+            if policy == "keep" and self.conn_interval and imin <= self.conn_interval <= imax:
+                # Aktuelles Intervall erfüllt den Wunsch bereits -> KEIN Intervallwechsel.
+                # Ein Wechsel (LL Connection Update mit "Instant") ist ein heikler Moment;
+                # Feld 2026-12-02: Funkabrisse traten erst nach Umstellung auf "fast" auf.
+                # Ablehnen ist spezifikationskonform (Result 0x0001), die Anforderung des
+                # Sensors (Intervall im Bereich) ist trotzdem erfüllt.
+                self._send_l2cap(handle, CID_SIGNAL, struct.pack("<BBHH", 0x13, ident, 2, 0x0001))
+                self.note(f"Intervall {self.conn_interval * 1.25:.1f} ms liegt im Bereich -> kein Wechsel")
+                return
             self._send_l2cap(handle, CID_SIGNAL, struct.pack("<BBHH", 0x13, ident, 2, 0x0000))
-            # Annehmen, aber das SCHNELLE Ende des vom Sensor erlaubten Bereichs wählen.
-            # Feldtest 2026-12-02: Sensor bot 15–1000 ms an, Controller wählte ~1 s ->
-            # ~2 s pro ATT-Zugriff. Unsere Sitzungen dauern nur Sekunden; ein schnelles
-            # Intervall verkürzt die Funkzeit insgesamt.
-            new_min, new_max = fast_interval(imin, imax, self.fast_interval_max)
+            if policy == "accept":
+                new_min, new_max = imin, imax
+            else:  # "fast" (bzw. "keep", wenn das aktuelle Intervall nicht passt)
+                # Schnelles Ende des erlaubten Bereichs: Sensor bot 15–1000 ms an, bei "accept"
+                # wählte der Controller ~1 s -> ~2 s pro ATT-Zugriff (Feld 2026-12-02).
+                new_min, new_max = fast_interval(imin, imax, self.fast_interval_max)
             self.applied_params.append((new_min, new_max, lat, to))
+            self.note(f"Intervallwechsel auf {new_min * 1.25:.1f}–{new_max * 1.25:.1f} ms angestoßen")
             self._send_cmd(OP_LE_CONN_UPDATE, struct.pack("<HHHHHHH", handle, new_min, new_max, lat, to, 0, 0))
         elif code not in (0x01, 0x13):
             self._send_l2cap(handle, CID_SIGNAL, struct.pack("<BBHH", 0x01, ident, 2, 0x0000))  # Command Reject
@@ -427,6 +457,7 @@ class Central:
 
     def start_scan(self, interval_ms: float = 100.0, window_ms: float = 30.0, active: bool = False,
                    force: bool = False) -> None:
+        self.note(f"Scan an ({'aktiv' if active else 'passiv'}{', erzwungen' if force else ''})")
         """force=True setzt den Scan neu, auch wenn wir ihn für aktiv halten
         (ein Fremdzugriff kann ihn umkonfiguriert oder abgeschaltet haben)."""
         if self.scanning and not force:
@@ -442,11 +473,14 @@ class Central:
     def stop_scan(self, force: bool = False) -> None:
         if not self.scanning and not force:
             return
+        self.note("Scan aus")
         self.command(OP_LE_SET_SCAN_ENABLE, bytes([0, 0]), check=False)
         self.scanning = False
 
     def connect(self, address: str, address_type: int, timeout: float = 10.0) -> int:
         self._conn_complete = None
+        self.conn_interval = None
+        self.note(f"Verbindungsaufbau zu {address} startet")
         params = struct.pack(
             "<HHBB6sBHHHHHH",
             0x0060, 0x0030,          # Scan-Intervall/-Fenster beim Verbinden (60/30 ms)
@@ -495,6 +529,7 @@ class Central:
     # ------------------------------------------------------------------ ATT
     def _att(self, handle: int, pdu: bytes, timeout: float = 15.0) -> bytes:
         self._att_rsp = None
+        self.note(f"ATT-Anfrage 0x{pdu[0]:02X}")
         self._send_l2cap(handle, CID_ATT, pdu)
         deadline = self.clock() + timeout
         while self._att_rsp is None:
@@ -509,6 +544,7 @@ class Central:
                                "Verbindung aus Sicht des Controllers noch offen")
             self.pump(min(0.2, deadline - self.clock()))
         rsp = self._att_rsp
+        self.note(f"ATT-Antwort 0x{rsp[0]:02X}")
         if rsp[0] == ATT_ERROR_RSP and len(rsp) >= 5:
             raise AttError(f"ATT-Fehler auf 0x{rsp[1]:02X} @0x{struct.unpack_from('<H', rsp, 2)[0]:04X}", rsp[4])
         return rsp
