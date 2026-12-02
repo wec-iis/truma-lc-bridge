@@ -359,9 +359,9 @@ def cmd_hci_read(args) -> None:
     for name, dt in phases:
         print(f"  {name:<40} {dt:6.1f} s")
     print(f"  {'gesamt':<40} {time.monotonic() - t_all:6.1f} s")
-    for imin, imax, lat, to in c.param_requests:
-        print(f"Sensor wünschte Verbindungsintervall {imin * 1.25:.1f}–{imax * 1.25:.1f} ms, "
-              f"Latenz {lat}, Supervision-Timeout {to * 10} ms (angenommen)")
+    for (imin, imax, lat, to), (amin, amax, _l, _t) in zip(c.param_requests, c.applied_params):
+        print(f"Sensor bot Verbindungsintervall {imin * 1.25:.1f}–{imax * 1.25:.1f} ms an "
+              f"(Latenz {lat}, Timeout {to * 10} ms); gewählt: {amin * 1.25:.1f}–{amax * 1.25:.1f} ms")
     if not c.param_requests:
         print("Sensor hat keine Änderung der Verbindungsparameter angefragt.")
     print(f"Fremde HCI-Antworten insgesamt (H12): {c.foreign_commands}")

@@ -133,7 +133,8 @@ class FakeLevelControl:
                                                  self.address_type, s.addr_to_bytes(self.address), 0x18, 0, 0x1F4, 0))
             if self.peer_extra:
                 self._acl(s.CID_ATT, struct.pack("<BH", s.ATT_MTU_REQ, 247))
-                self._acl(s.CID_SIGNAL, struct.pack("<BBHHHHH", 0x12, 7, 8, 0x50, 0x60, 0, 0x190))
+                # wie im Feld beobachtet: 15–1000 ms, Timeout 10 s
+                self._acl(s.CID_SIGNAL, struct.pack("<BBHHHHH", 0x12, 7, 8, 12, 800, 0, 1000))
                 self._acl(s.CID_ATT, struct.pack("<BHHH", 0x10, 1, 0xFFFF, 0x2800))  # Peer fragt unsere Dienste ab
         elif op == s.OP_LE_CREATE_CONN_CANCEL:
             self._cc(op)
@@ -143,6 +144,7 @@ class FakeLevelControl:
             self.connected = False
             self._evt(s.EVT_DISCONN_COMPLETE, struct.pack("<BHB", 0, CONN_HANDLE, 0x16))
         elif op == s.OP_LE_CONN_UPDATE:
+            self.conn_update = struct.unpack_from("<HHHHH", prm)
             self._cs(op)
         else:
             self._cc(op)

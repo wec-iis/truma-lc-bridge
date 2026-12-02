@@ -201,3 +201,23 @@ def test_handle_cache_skips_discovery_and_survives_firmware_change():
     w.run_once(c, max_seconds=30)
     assert not failures and len(results) == 3 and results[-1][1].percent == 73
     assert fake.read_by_type_count > first_rounds  # Cache verworfen, neu entdeckt
+
+
+@pytest.mark.parametrize("req,expected", [
+    ((12, 800), (12, 24)),    # Feld: 15–1000 ms -> 15–30 ms
+    ((40, 80), (40, 40)),     # Peer verlangt mind. 50 ms -> genau 50 ms
+    ((6, 12), (6, 12)),       # Peer schon schnell -> unverändert
+    ((2, 3), (6, 6)),         # unter Spezifikationsminimum -> 7,5 ms
+])
+def test_fast_interval(req, expected):
+    assert s.fast_interval(*req) == expected
+
+
+def test_param_update_uses_fast_end_of_range():
+    fake, c, _ = make()
+    c.init()
+    h = c.connect(fake.address, fake.address_type)
+    c.wait(0.5)
+    assert c.param_requests == [(12, 800, 0, 1000)]
+    _h, imin, imax, lat, to = fake.conn_update
+    assert (imin, imax, lat, to) == (12, 24, 0, 1000)

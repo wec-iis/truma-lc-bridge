@@ -117,6 +117,16 @@ class Advertisement:
     service_data: dict[str, bytes] = field(default_factory=dict)
 
 
+def fast_interval(req_min: int, req_max: int, fast_max: int = 24) -> tuple[int, int]:
+    """Intervall (1,25-ms-Einheiten) im vom Peer erlaubten Bereich, möglichst schnell.
+
+    Liegt req_min über fast_max, wird req_min genommen (langsamer geht der Peer nicht mit)."""
+    req_min = max(6, req_min)            # Spezifikation: min. 7,5 ms
+    req_max = max(req_min, req_max)
+    new_max = min(req_max, max(req_min, fast_max))
+    return req_min, new_max
+
+
 def parse_ad(adv: Advertisement) -> Advertisement:
     """AD-Strukturen (Core Spec Supplement Part A) zerlegen."""
     d, i = adv.data, 0
@@ -163,6 +173,8 @@ class Central:
         self.last_advertisement_at: Optional[float] = None
         self.att_mtu = DEFAULT_MTU
         self.param_requests: list[tuple[int, int, int, int]] = []  # (min, max, Latenz, Timeout) je Anfrage
+        self.applied_params: list[tuple[int, int, int, int]] = []
+        self.fast_interval_max = 24  # 30 ms in 1,25-ms-Einheiten
 
     # ------------------------------------------------------------ low level
     def _send_cmd(self, opcode: int, params: bytes = b"") -> None:
@@ -321,8 +333,13 @@ class Central:
             log.debug("Sensor wünscht Verbindungsintervall %.1f–%.1f ms, Latenz %d, Timeout %d ms",
                       imin * 1.25, imax * 1.25, lat, to * 10)
             self._send_l2cap(handle, CID_SIGNAL, struct.pack("<BBHH", 0x13, ident, 2, 0x0000))
-            # Annehmen und ohne auf Antwort zu warten umsetzen
-            self._send_cmd(OP_LE_CONN_UPDATE, struct.pack("<HHHHHHH", handle, imin, imax, lat, to, 0, 0))
+            # Annehmen, aber das SCHNELLE Ende des vom Sensor erlaubten Bereichs wählen.
+            # Feldtest 2026-12-02: Sensor bot 15–1000 ms an, Controller wählte ~1 s ->
+            # ~2 s pro ATT-Zugriff. Unsere Sitzungen dauern nur Sekunden; ein schnelles
+            # Intervall verkürzt die Funkzeit insgesamt.
+            new_min, new_max = fast_interval(imin, imax, self.fast_interval_max)
+            self.applied_params.append((new_min, new_max, lat, to))
+            self._send_cmd(OP_LE_CONN_UPDATE, struct.pack("<HHHHHHH", handle, new_min, new_max, lat, to, 0, 0))
         elif code not in (0x01, 0x13):
             self._send_l2cap(handle, CID_SIGNAL, struct.pack("<BBHH", 0x01, ident, 2, 0x0000))  # Command Reject
 
@@ -393,6 +410,7 @@ class Central:
         self._disconnected.discard(handle)
         self.att_mtu = DEFAULT_MTU
         self.param_requests = []
+        self.applied_params = []
         return handle
 
     def disconnect(self, handle: int, timeout: float = 3.0) -> None:
