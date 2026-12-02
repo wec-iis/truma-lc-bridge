@@ -69,6 +69,16 @@ GATT_CHARACTERISTIC_DECL = 0x2803
 BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
 
 
+DISCONNECT_REASONS = {
+    0x08: "Verbindungs-Timeout (Funkabriss)",
+    0x13: "vom Sensor beendet",
+    0x16: "von uns beendet",
+    0x3B: "unpassende Verbindungsparameter",
+    0x3D: "MIC-Fehler",
+    0x3E: "Verbindungsaufbau gescheitert",
+}
+
+
 class Transport(Protocol):
     def write(self, data: bytes) -> None: ...
     def read(self, timeout: float) -> Optional[bytes]: ...
@@ -172,6 +182,8 @@ class Central:
         self.on_foreign_command: Optional[Callable[[int], None]] = None
         self.last_advertisement_at: Optional[float] = None
         self.att_mtu = DEFAULT_MTU
+        self.last_acl_rx_at: Optional[float] = None
+        self.disconnect_reasons: dict[int, int] = {}
         self.param_requests: list[tuple[int, int, int, int]] = []  # (min, max, Latenz, Timeout) je Anfrage
         self.applied_params: list[tuple[int, int, int, int]] = []
         self.fast_interval_max = 24  # 30 ms in 1,25-ms-Einheiten
@@ -238,6 +250,7 @@ class Central:
         elif code == EVT_DISCONN_COMPLETE and len(p) >= 4:
             handle = struct.unpack_from("<H", p, 1)[0] & 0x0FFF
             self._disconnected.add(handle)
+            self.disconnect_reasons[handle] = p[3]
             log.debug("Verbindung 0x%03X getrennt, Grund 0x%02X", handle, p[3])
         elif code == EVT_LE_META and p:
             sub = p[0]
@@ -273,6 +286,7 @@ class Central:
             return
         hf, dlen = struct.unpack_from("<HH", b)
         handle, pb = hf & 0x0FFF, (hf >> 12) & 0x3
+        self.last_acl_rx_at = self.clock()
         data = b[4:4 + dlen]
         if pb == 0x01:  # Fortsetzung
             buf = self._rx_frag.get(handle)
@@ -431,15 +445,20 @@ class Central:
             self.pump(min(0.2, end - self.clock()))
 
     # ------------------------------------------------------------------ ATT
-    def _att(self, handle: int, pdu: bytes, timeout: float = 10.0) -> bytes:
+    def _att(self, handle: int, pdu: bytes, timeout: float = 15.0) -> bytes:
         self._att_rsp = None
         self._send_l2cap(handle, CID_ATT, pdu)
         deadline = self.clock() + timeout
         while self._att_rsp is None:
             if handle in self._disconnected:
-                raise Disconnected("Sensor hat die Verbindung getrennt")
+                reason = self.disconnect_reasons.get(handle)
+                raise Disconnected(f"Verbindung getrennt (Grund {DISCONNECT_REASONS.get(reason, '?')}"
+                                   f"{'' if reason is None else f', 0x{reason:02X}'})")
             if self.clock() >= deadline:
-                raise AttError(f"ATT-Timeout (Opcode 0x{pdu[0]:02X})")
+                since = ("nie" if self.last_acl_rx_at is None
+                         else f"vor {self.clock() - self.last_acl_rx_at:.1f}s")
+                raise AttError(f"ATT-Timeout (Opcode 0x{pdu[0]:02X}); letzte Daten vom Sensor {since}, "
+                               "Verbindung aus Sicht des Controllers noch offen")
             self.pump(min(0.2, deadline - self.clock()))
         rsp = self._att_rsp
         if rsp[0] == ATT_ERROR_RSP and len(rsp) >= 5:

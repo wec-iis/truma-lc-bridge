@@ -126,6 +126,18 @@ python3 /data/truma-lc-bridge/tools/lc_probe.py who
 
 Die App oder ein iNet-X-Panel dürfen nicht gleichzeitig verbunden sein, denn der Sensor erlaubt nur eine Verbindung.
 
+## Messung per Knopfdruck
+
+Bei langen Abfrageintervallen lässt sich jederzeit eine **neue Ultraschallmessung** anstoßen. Sie läuft beim nächsten verbindbaren Advertisement des Sensors; im Feldtest kamen die nach 1–2 s.
+
+| Weg | Wie |
+|-----|-----|
+| Venus-GUI | Taster **„Gas messen“** im Schaltbereich (Gruppe „Gas“). Umgesetzt über die offizielle Switchable-Output-API, Typ *momentary* ([venus Wiki „dbus“, Abschnitt switch](https://github.com/victronenergy/venus/wiki/dbus#switch)). Während die Messung aussteht, zeigt der Taster „On“. *Erscheint nur in Venus-Versionen mit Schaltbereich; noch nicht auf deinem Gerät geprüft (H15).* |
+| Kommandozeile | `dbus -y com.victronenergy.tank.truma_lc_<id> /Truma/MeasureNow SetValue 1` |
+| MQTT / Node-RED / Home Assistant | Schreiben auf `W/<Portal-ID>/tank/<Device-Instance>/Truma/MeasureNow` mit `{"value": 1}` (Topic-Schema von dbus-flashmq, wie in [dbus-mqtt-devices](https://github.com/freakent/dbus-mqtt-devices) beschrieben) |
+
+Das Stundenbudget gilt auch für Messungen per Knopfdruck (Default 6 Verbindungen pro Stunde).
+
 ## Tests
 ```bash
 python3 -m pip install pytest && python3 -m pytest

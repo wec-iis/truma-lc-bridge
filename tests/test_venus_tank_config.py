@@ -49,6 +49,20 @@ def test_kg_to_m3():
     assert kg_to_m3(5.1, 0.51) == pytest.approx(0.01)
 
 
+def test_gui_button_requests_measurement_and_shows_pending():
+    calls = []
+    pub = TankPublisher("x", 40, "Gas", 11.0, service_factory=CbService, on_measure_now=lambda: calls.append(1))
+    sv = pub.service
+    assert sv["/SwitchableOutput/measure/Settings/Type"] == 0 and sv["/SwitchableOutput/measure/Settings/ValidTypes"] == 1
+    sv.write("/SwitchableOutput/measure/State", 1)   # Taster gedrückt
+    sv.write("/SwitchableOutput/measure/State", 0)   # losgelassen
+    assert calls == [1] and sv["/SwitchableOutput/measure/Status"] == 0x09
+    sv.write("/SwitchableOutput/measure/Settings/Type", 1)  # nur momentary erlaubt
+    assert sv["/SwitchableOutput/measure/Settings/Type"] == 0
+    pub.publish(parse_plaintext(bytes([64, 70, 0, 88, 12, 0, 0xC0])), "hci")
+    assert sv["/SwitchableOutput/measure/Status"] == 0x00
+
+
 def test_measure_now_callback():
     calls = []
     pub = TankPublisher("x", 40, "Gas", 11.0, service_factory=CbService, on_measure_now=lambda: calls.append(1))

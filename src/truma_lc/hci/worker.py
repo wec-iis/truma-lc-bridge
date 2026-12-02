@@ -43,6 +43,7 @@ class WorkerConfig:
     scan_interval_ms: float = 100.0
     scan_window_ms: float = 30.0
     connect_timeout_s: float = 10.0
+    conn_interval_max_ms: float = 30.0      # Obergrenze beim Annehmen der Sensor-Wunschparameter
     trigger_mode: str = "auto"              # always | never | auto (Energie sparen)
     trigger_min_interval_s: float = 21600.0  # auto: höchstens alle 6 h auslösen
     measure_wait_s: float = 3.0
@@ -97,6 +98,7 @@ class HciWorker(threading.Thread):
                 transport = self.factory()
                 central = Central(transport, self.clock)
                 central.on_advertisement = self._on_adv
+                central.fast_interval_max = max(6, int(self.cfg.conn_interval_max_ms / 1.25))
                 central.drain(self.cfg.settle_s)
                 central.init()
                 log.info("Eigener BLE-Controller bereit (Adresse %s, ACL %d Byte)", central.address, central.acl_mtu)

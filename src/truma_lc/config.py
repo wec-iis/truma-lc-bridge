@@ -29,6 +29,7 @@ class RadioConfig:
     scan_interval_ms: float = 100.0
     scan_window_ms: float = 30.0
     connect_timeout_s: float = 10.0
+    conn_interval_max_ms: float = 30.0
     trigger_mode: str = "auto"              # always | never | auto
     trigger_min_interval_s: float = 21600.0
     measure_wait_s: float = 3.0
@@ -72,6 +73,7 @@ def load(path: str) -> AppConfig:
         rc.scan_interval_ms = r.getfloat("scan_interval_ms", rc.scan_interval_ms)
         rc.scan_window_ms = r.getfloat("scan_window_ms", rc.scan_window_ms)
         rc.connect_timeout_s = r.getfloat("connect_timeout_s", rc.connect_timeout_s)
+        rc.conn_interval_max_ms = r.getfloat("conn_interval_max_ms", rc.conn_interval_max_ms)
         rc.trigger_mode = _trigger_mode(r.get("trigger_measurement", rc.trigger_mode))
         rc.trigger_min_interval_s = r.getfloat("trigger_min_interval_s", rc.trigger_min_interval_s)
         rc.measure_wait_s = r.getfloat("measure_wait_s", rc.measure_wait_s)

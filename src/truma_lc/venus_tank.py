@@ -80,6 +80,27 @@ class TankPublisher:
 
         # 1 schreiben = Messung beim nächsten Advertisement auslösen (Budget gilt weiter)
         s.add_path("/Truma/MeasureNow", 0, writeable=True, onchangecallback=_measure_now)
+
+        # Taster "Gas messen" im Schaltbereich der GUI über die offizielle
+        # Switchable-Output-API (venus Wiki "dbus", Abschnitt "switch": die GUI sucht
+        # in ALLEN Diensten nach /SwitchableOutput/x/...). Typ 0 = momentary.
+        # Status 0x09 ("On") signalisiert: Messung angefordert, noch nicht gelesen.
+        def _button(_path, value):
+            if value:
+                s["/SwitchableOutput/measure/Status"] = 0x09
+                if on_measure_now:
+                    on_measure_now()
+            return True
+
+        sw = "/SwitchableOutput/measure"
+        s.add_path(f"{sw}/Name", "Gas messen")
+        s.add_path(f"{sw}/State", 0, writeable=True, onchangecallback=_button)
+        s.add_path(f"{sw}/Status", 0x00)
+        s.add_path(f"{sw}/Settings/Type", 0, writeable=True, onchangecallback=lambda _p, v: v == 0)
+        s.add_path(f"{sw}/Settings/ValidTypes", 0b1)
+        s.add_path(f"{sw}/Settings/CustomName", "", writeable=True)
+        s.add_path(f"{sw}/Settings/Group", "Gas", writeable=True)
+        s.add_path(f"{sw}/Settings/ShowUIControl", 1, writeable=True)
         if hasattr(s, "register"):
             s.register()
 
@@ -106,6 +127,8 @@ class TankPublisher:
         s["/Truma/Quality"] = r.quality
         s["/Truma/Rssi"] = rssi
         s["/Truma/Source"] = source
+        if source != "gespeichert":
+            s["/SwitchableOutput/measure/Status"] = 0x00  # angeforderte Messung erledigt
         self._last_update = self.clock() - age_s
         self.refresh_status()
 

@@ -151,6 +151,9 @@ def cmd_gatt(args) -> None:
     print(f"Passwort (für H2 mehrfach vergleichen): {pw.hex()}")
 
 
+_OPEN_CENTRALS: list = []
+
+
 def _central(args):
     from truma_lc.hci.linux import UserChannel, list_adapters, resolve_adapter
     from truma_lc.hci.stack import Central
@@ -169,13 +172,24 @@ def _central(args):
         sys.exit("\n".join(lines))
     print(f"Übernehme {a.name} ({a.address}, {a.bus}) exklusiv …", file=sys.stderr)
     c = Central(UserChannel.open(a.index))
+    c.fast_interval_max = max(6, int(getattr(args, "max_interval_ms", 30.0) / 1.25))
     # Einschwingen: dbus-ble-sensors öffnet den Dongle nach INDEX_REMOVED evtl. per Raw-HCI neu
     c.drain(5.0)
     if c.foreign_commands:
         print(f"Hinweis H12: {c.foreign_commands} fremde HCI-Antwort(en) während des Einschwingens "
               f"(letzte 0x{c.last_foreign_opcode:04X})", file=sys.stderr)
     c.init()
+    _OPEN_CENTRALS.append(c)
     return c
+
+
+def _close_all() -> None:
+    while _OPEN_CENTRALS:
+        c = _OPEN_CENTRALS.pop()
+        try:
+            c.t.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _keep_scanning(c, seen_foreign: list) -> None:
@@ -493,6 +507,8 @@ def main() -> None:
     ac.add_argument("--seconds", type=int, default=900)
     ac.add_argument("--wait", type=int, default=600)
     ac.add_argument("--allow-non-usb", action="store_true")
+    ac.add_argument("--max-interval-ms", type=float, default=30.0,
+                    help="Obergrenze Verbindungsintervall beim Annehmen der Sensor-Wünsche (Default 30)")
     w = sub.add_parser("who")
     w.add_argument("--config", default="/data/truma-lc/truma-lc.ini")
     hs = sub.add_parser("hci-scan")
@@ -509,9 +525,35 @@ def main() -> None:
     hr.add_argument("--list", action="store_true", help="alle Charakteristiken auflisten")
     hr.add_argument("--info", action="store_true", help="Hersteller/Firmware/Batterie (Standard-GATT) lesen")
     hr.add_argument("--allow-non-usb", action="store_true")
+    hr.add_argument("--max-interval-ms", type=float, default=30.0,
+                    help="Obergrenze Verbindungsintervall beim Annehmen der Sensor-Wünsche (Default 30)")
     args = ap.parse_args()
-    {"scan": cmd_scan, "gatt": cmd_gatt, "adapters": cmd_adapters, "who": cmd_who, "adv-check": cmd_adv_check,
-     "hci-scan": cmd_hci_scan, "hci-read": cmd_hci_read}[args.cmd](args)
+    handlers = {"scan": cmd_scan, "gatt": cmd_gatt, "adapters": cmd_adapters, "who": cmd_who, "adv-check": cmd_adv_check,
+     "hci-scan": cmd_hci_scan, "hci-read": cmd_hci_read}
+    from truma_lc.hci.stack import HciError
+
+    attempts = 2 if args.cmd in ("hci-read", "adv-check") else 1
+    for attempt in range(1, attempts + 1):
+        try:
+            handlers[args.cmd](args)
+            return
+        except HciError as exc:
+            diag = []
+            for c in _OPEN_CENTRALS:
+                for imin, imax, lat, to in c.param_requests:
+                    diag.append(f"Sensor bot {imin * 1.25:.1f}–{imax * 1.25:.1f} ms an")
+                for imin, imax, _l, _t in c.applied_params:
+                    diag.append(f"gewählt {imin * 1.25:.1f}–{imax * 1.25:.1f} ms")
+                diag.append(f"ATT-MTU {c.att_mtu}, fremde HCI-Antworten {c.foreign_commands}")
+            _close_all()
+            print(f"\nFehler (Versuch {attempt}/{attempts}): {exc}", file=sys.stderr)
+            if diag:
+                print("  " + "; ".join(diag), file=sys.stderr)
+            if attempt < attempts:
+                print("Zweiter Versuch in 5 s …\n", file=sys.stderr)
+                time.sleep(5)
+            else:
+                sys.exit(1)
 
 
 if __name__ == "__main__":

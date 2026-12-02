@@ -89,7 +89,7 @@ class Service:
         cfg = WorkerConfig(
             scan_interval_ms=rc.scan_interval_ms, scan_window_ms=rc.scan_window_ms,
             connect_timeout_s=rc.connect_timeout_s, trigger_mode=rc.trigger_mode,
-            trigger_min_interval_s=rc.trigger_min_interval_s,
+            trigger_min_interval_s=rc.trigger_min_interval_s, conn_interval_max_ms=rc.conn_interval_max_ms,
             measure_wait_s=rc.measure_wait_s, adv_log_path=rc.adv_log_path,
             settle_s=rc.settle_s, scan_watchdog_s=rc.scan_watchdog_s,
         )

@@ -68,6 +68,8 @@ flowchart LR
 | – | Scan-Antworten | Scan ist passiv: Der Sensor muss keine Scan-Responses senden |
 | – | fehlgeschlagene Versuche | nur nach frischem verbindbarem Advertisement, Backoff, Stundenbudget |
 
+**Messung per Knopfdruck:** Taster „Gas messen“ im GUI-Schaltbereich (Switchable-Output-API, Typ momentary), `/Truma/MeasureNow` per D-Bus/MQTT. Löst immer eine frische Ultraschallmessung aus. So bleiben lange automatische Intervalle alltagstauglich.
+
 **Größte offene Chance:** H1, Messwerte direkt aus den Advertisements, also ganz ohne Verbindung. Prüfwerkzeug: `lc_probe.py adv-check`.
 
 **Offenes Risiko:** Misst der Sensor ohne Trigger nie selbst (H4), wäre der gelesene Wert bis zu 6 h alt. Das prüft der Feldtest im Verifikationsplan; `trigger_min_interval_s` ist einstellbar.
