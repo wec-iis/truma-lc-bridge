@@ -164,8 +164,22 @@ def _central(args):
         sys.exit("\n".join(lines))
     print(f"Übernehme {a.name} ({a.address}, {a.bus}) exklusiv …", file=sys.stderr)
     c = Central(UserChannel.open(a.index))
+    # Einschwingen: dbus-ble-sensors öffnet den Dongle nach INDEX_REMOVED evtl. per Raw-HCI neu
+    c.drain(5.0)
+    if c.foreign_commands:
+        print(f"Hinweis H12: {c.foreign_commands} fremde HCI-Antwort(en) während des Einschwingens "
+              f"(letzte 0x{c.last_foreign_opcode:04X})", file=sys.stderr)
     c.init()
     return c
+
+
+def _keep_scanning(c, seen_foreign: list) -> None:
+    """Scan neu setzen, wenn ein Fremdzugriff ihn umgestellt haben könnte."""
+    if c.foreign_commands != seen_foreign[0]:
+        print(f"Hinweis H12: fremdes HCI-Kommando 0x{c.last_foreign_opcode:04X} – Scan wird neu gesetzt",
+              file=sys.stderr)
+        seen_foreign[0] = c.foreign_commands
+        c.start_scan(100, 100, force=True)
 
 
 def cmd_adapters(_args) -> None:
@@ -265,14 +279,28 @@ def cmd_hci_read(args) -> None:
     from truma_lc.protocol import TRIGGER_INIT, TRIGGER_MEASURE, UUID_MEASUREMENT, UUID_PASSWORD, UUID_TRIGGER
 
     c = _central(args)
-    seen = {}
-    c.on_advertisement = lambda adv: adv.address == args.address.upper() and seen.setdefault("adv", adv)
+    seen, others = {}, set()
+
+    def on_adv(adv):
+        others.add(adv.address)
+        if adv.address == args.address.upper() and adv.event_type in (0x00, 0x01):
+            seen.setdefault("adv", adv)
+
+    c.on_advertisement = on_adv
     c.start_scan(100, 100)
+    foreign = [c.foreign_commands]
     t = time.monotonic()
+    last_report = t
     while "adv" not in seen and time.monotonic() - t < args.wait:
         c.pump(0.5)
+        _keep_scanning(c, foreign)
+        if time.monotonic() - last_report > 30:
+            last_report = time.monotonic()
+            print(f"… {time.monotonic() - t:.0f}s, {len(others)} Geräte gehört, Sensor noch nicht", file=sys.stderr)
     if "adv" not in seen:
-        sys.exit(f"Kein Advertisement von {args.address} in {args.wait}s")
+        c.t.close()
+        sys.exit(f"Kein verbindbares Advertisement von {args.address} in {args.wait}s "
+                 f"({len(others)} andere Geräte gehört)")
     adv = seen["adv"]
     print(f"Advertisement nach {time.monotonic() - t:.1f}s, RSSI {adv.rssi}, Adresstyp {adv.address_type}")
     c.stop_scan()
@@ -293,6 +321,7 @@ def cmd_hci_read(args) -> None:
         print(f"Passwort {pw.hex()}  Rohwert {raw.hex()}")
         print(protocol.decode_measurement(pw, raw))
         print(f"Gesamtdauer Verbindung: {time.monotonic() - t:.1f}s")
+        print(f"Fremde HCI-Antworten insgesamt (H12): {c.foreign_commands}")
     finally:
         c.disconnect(h)
         c.t.close()
