@@ -289,3 +289,58 @@ def test_worker_with_late_trickle_still_measures():
                   on_failure=lambda a, e: failures.append(e), clock=clock)
     w.run_once(c, max_seconds=30)
     assert not failures and results and results[0].percent == 73
+
+
+class PeriodicForeign(TimedTransport):
+    """dbus-ble-sensors-Takt: alle 10 s fremdes 'Scan an'; protokolliert unseren Verbindungsstart."""
+
+    def __init__(self, inner, clock, first=0.5, period=10.0):
+        super().__init__(inner, clock)
+        self.next, self.period = first, period
+        self.foreign_at, self.connect_at = [], []
+
+    def write(self, data):
+        if data[0] == s.PKT_CMD and struct.unpack_from("<H", data, 1)[0] == s.OP_LE_CREATE_CONN:
+            self.connect_at.append(self.clock.t)
+        super().write(data)
+
+    def read(self, timeout):
+        if self.clock.t >= self.next:
+            self.foreign_at.append(self.clock.t)
+            self.next += self.period
+            self.inner.foreign_scan_enable()
+        return super().read(timeout)
+
+
+def test_phase_lock_connects_right_after_periodic_foreign_command():
+    clock = Clock()
+    fake = FakeLevelControl(fragile=True)
+    tr = PeriodicForeign(fake, clock)
+    c = s.Central(tr, clock)
+    c.init()
+    sched = DeviceSchedule(EtiquetteConfig(jitter=0.0, max_attempts_per_hour=100), clock=clock,
+                           rng=random.Random(0))
+    results, failures = [], []
+    w = HciWorker(lambda: None, [Target(fake.address, sched)], WorkerConfig(measure_wait_s=1.0),
+                  get_password=lambda a: None,
+                  on_reading=lambda a, r, rssi, pw: results.append(r),
+                  on_failure=lambda a, e: failures.append(e), clock=clock)
+    # Erst Takt lernen lassen (>= 4 Fremdkommandos), dann messen
+    sched.next_allowed = 45.0
+    w.run_once(c, max_seconds=80)
+    assert not failures and results
+    assert getattr(w, "phase_waits", 0) >= 1
+    start = tr.connect_at[0]
+    last_foreign = max(t for t in tr.foreign_at if t <= start)
+    assert start - last_foreign < 1.0          # direkt hinter dem Fremdkommando
+    assert c.foreign_period() is not None and abs(c.foreign_period() - 10.0) < 0.5
+
+
+def test_foreign_scan_enable_while_scanning_does_not_cause_restart_churn():
+    w, c, fake, sched, results, failures, _ = _worker(fake_kw={"connectable": False})
+    w.run_once(c, max_seconds=2)
+    before = w.scan_restarts
+    for _ in range(5):
+        fake.foreign_scan_enable()   # Scan läuft schon: harmlos
+        w.run_once(c, max_seconds=10)
+    assert w.scan_restarts == before

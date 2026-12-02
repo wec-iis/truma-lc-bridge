@@ -36,6 +36,7 @@ class RadioConfig:
     adv_log_path: Optional[str] = None
     settle_s: float = 6.0
     settle_max_s: float = 40.0
+    phase_lock: bool = True
     scan_watchdog_s: float = 120.0
 
 
@@ -81,6 +82,7 @@ def load(path: str) -> AppConfig:
         rc.adv_log_path = (r.get("adv_log_path") or "").strip() or None
         rc.settle_s = r.getfloat("settle_s", rc.settle_s)
         rc.settle_max_s = r.getfloat("settle_max_s", rc.settle_max_s)
+        rc.phase_lock = r.getboolean("phase_lock", rc.phase_lock)
         rc.scan_watchdog_s = r.getfloat("scan_watchdog_s", rc.scan_watchdog_s)
         if rc.scan_window_ms > rc.scan_interval_ms:
             raise ValueError("[radio] scan_window_ms darf nicht größer als scan_interval_ms sein")

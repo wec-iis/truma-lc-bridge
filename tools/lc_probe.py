@@ -192,13 +192,43 @@ def _close_all() -> None:
             pass
 
 
-def _keep_scanning(c, seen_foreign: list) -> None:
-    """Scan neu setzen, wenn ein Fremdzugriff ihn umgestellt haben könnte."""
+def _keep_scanning(c, seen_foreign: list, active: bool = False) -> None:
+    """Scan neu setzen, wenn ein Fremdzugriff ihn verstellt/abgeschaltet hat.
+
+    seen_foreign = [Zähler, Prüfzeitpunkt]. Der 10-s-Takt 'Scan an' von dbus-ble-sensors ist bei
+    laufendem Scan harmlos; neu gesetzt wird bei fremden Scan-Parametern oder wenn nach einem
+    fremden Kommando 3 s lang nichts mehr empfangen wird."""
+    from truma_lc.hci.stack import OP_LE_SET_SCAN_PARAMS
+
+    if len(seen_foreign) < 2:
+        seen_foreign.append(None)
+    now = time.monotonic()
+    reason = None
     if c.foreign_commands != seen_foreign[0]:
-        print(f"Hinweis H12: fremdes HCI-Kommando 0x{c.last_foreign_opcode:04X} – Scan wird neu gesetzt",
-              file=sys.stderr)
         seen_foreign[0] = c.foreign_commands
-        c.start_scan(100, 100, force=True)
+        if c.last_foreign_opcode == OP_LE_SET_SCAN_PARAMS:
+            reason = "fremde Scan-Parameter"
+        else:
+            seen_foreign[1] = now + 3.0
+    if reason is None and seen_foreign[1] is not None and now >= seen_foreign[1]:
+        seen_foreign[1] = None
+        if c.last_advertisement_at is None or c.last_advertisement_at < (c.last_foreign_at or 0):
+            reason = "nach fremdem Scan-Kommando nichts mehr empfangen"
+    if reason:
+        print(f"Hinweis H12: {reason} – Scan wird neu gesetzt", file=sys.stderr)
+        c.start_scan(100, 100, active=active, force=True)
+
+
+def _phase_lock(c) -> None:
+    """Verbindung direkt hinter das periodische Fremdkommando (10-s-Takt) legen."""
+    period = c.foreign_period()
+    if period is None or c.last_foreign_at is None:
+        return
+    remaining = period - (time.monotonic() - c.last_foreign_at)
+    if remaining < 7.0:
+        print(f"Warte {remaining:.1f}s auf die nächste Lücke im 10-s-Takt von dbus-ble-sensors …",
+              file=sys.stderr)
+        c.wait_for_foreign(remaining + 1.5)
 
 
 def cmd_adapters(_args) -> None:
@@ -329,6 +359,8 @@ def cmd_hci_read(args) -> None:
     def phase(name, t0):
         phases.append((name, time.monotonic() - t0))
 
+    _phase_lock(c)
+    c.stop_scan(force=True)
     t = time.monotonic()
     h = c.connect(adv.address, adv.address_type, 15)
     phase("verbinden", t)
@@ -416,6 +448,10 @@ def cmd_adv_check(args) -> None:
     if "adv" not in seen:
         c.t.close()
         sys.exit("Sensor nicht gefunden")
+    t_learn = time.monotonic()
+    while c.foreign_period() is None and time.monotonic() - t_learn < 45:
+        c.pump(0.5)  # Takt der Fremdkommandos lernen (max. 45 s)
+    _phase_lock(c)
     c.stop_scan(force=True)
     h = c.connect(target, seen["adv"].address_type, 15)
     try:
@@ -431,7 +467,7 @@ def cmd_adv_check(args) -> None:
     probe = plain[:4]  # Füllstand, Gasmenge, Batterie
     print(f"Referenz (ohne Trigger gelesen): {ref.percent} %, {ref.kg:.1f} kg, Batt {ref.battery} %, "
           f"Klartext {plain.hex()}")
-    print(f"Höre {args.seconds}s passiv zu …\n")
+    print(f"Höre {args.seconds}s {'aktiv' if args.active else 'passiv'} zu …\n")
 
     stats = {"adv": 0, "unique": set(), "hits": []}
     prev = {}
@@ -443,7 +479,8 @@ def cmd_adv_check(args) -> None:
         if adv.data in stats["unique"]:
             return
         stats["unique"].add(adv.data)
-        stamp = f"{time.monotonic() - t0:7.1f}s evt={adv.event_type} rssi={adv.rssi}"
+        kind = {0: "ADV_IND", 1: "DIRECT", 2: "SCAN_IND", 3: "NONCONN", 4: "SCAN_RSP"}.get(adv.event_type, "?")
+        stamp = f"{time.monotonic() - t0:7.1f}s {kind:<8} rssi={adv.rssi}"
         print(f"{stamp} roh={adv.data.hex()}")
         for name, field in _adv_fields(adv):
             old = prev.get(name)
@@ -469,7 +506,10 @@ def cmd_adv_check(args) -> None:
         target_handler(adv)
 
     c.on_advertisement = on_any
-    c.start_scan(100, 100)
+    c.start_scan(100, 100, active=args.active)
+    if args.active:
+        print("AKTIVER Scan: Der Sensor sendet auf jede Anfrage eine Scan-Antwort (kostet Sensorenergie,"
+              " nur kurz testen).", file=sys.stderr)
     foreign = [c.foreign_commands]
     t0 = time.monotonic()
     last_report = last_any = t0
@@ -477,13 +517,13 @@ def cmd_adv_check(args) -> None:
     try:
         while time.monotonic() - t0 < args.seconds:
             c.pump(0.5)
-            _keep_scanning(c, foreign)
+            _keep_scanning(c, foreign, active=args.active)
             now = time.monotonic()
             if heard["n"] != seen_n:
                 seen_n, last_any = heard["n"], now
             elif now - last_any > 60:
                 print("Hinweis: 60 s gar kein Advertisement – Scan wird neu gesetzt", file=sys.stderr)
-                c.start_scan(100, 100, force=True)
+                c.start_scan(100, 100, active=args.active, force=True)
                 last_any = now
             if now - last_report > 60:
                 last_report = now
@@ -530,6 +570,8 @@ def main() -> None:
     ac.add_argument("address")
     ac.add_argument("--seconds", type=int, default=900)
     ac.add_argument("--wait", type=int, default=600)
+    ac.add_argument("--active", action="store_true",
+                    help="aktiver Scan: auch Scan-Antworten (SCAN_RSP) prüfen – kostet Sensorenergie, kurz halten")
     ac.add_argument("--allow-non-usb", action="store_true")
     ac.add_argument("--max-interval-ms", type=float, default=30.0,
                     help="Obergrenze Verbindungsintervall beim Annehmen der Sensor-Wünsche (Default 30)")

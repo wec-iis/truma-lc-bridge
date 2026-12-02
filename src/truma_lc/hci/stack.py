@@ -180,6 +180,7 @@ class Central:
         self.foreign_commands = 0
         self.last_foreign_opcode: Optional[int] = None
         self.last_foreign_at: Optional[float] = None
+        self.foreign_times: list[float] = []
         self.scan_overrides = 0
         self.on_foreign_command: Optional[Callable[[int], None]] = None
         self.last_advertisement_at: Optional[float] = None
@@ -203,6 +204,7 @@ class Central:
         self.foreign_commands += 1
         self.last_foreign_opcode = opcode
         self.last_foreign_at = self.clock()
+        self.foreign_times = (self.foreign_times + [self.last_foreign_at])[-8:]
         log.debug("Antwort auf fremdes HCI-Kommando 0x%04X", opcode)
         if opcode in (OP_LE_SET_SCAN_ENABLE, OP_LE_SET_SCAN_PARAMS) and not self.scanning:
             # Fremder Prozess (dbus-ble-sensors) hat evtl. einen Scan eingeschaltet, während wir
@@ -227,6 +229,28 @@ class Central:
             if now - last >= quiet_s or now - start >= max_s:
                 return now - start
             self.pump(0.2)
+
+    def foreign_period(self, tolerance: float = 0.15) -> Optional[float]:
+        """Periode regelmäßiger Fremdkommandos, falls erkennbar.
+
+        dbus-ble-sensors schickt alle 10 s 'LE Set Scan Enable' an jeden geöffneten Adapter
+        (ble_scan_tick in ble-scan.c); Feld 2026-12-02: exakt 10,000 s laut dmesg."""
+        t = self.foreign_times
+        if len(t) < 4:
+            return None
+        gaps = [b - a for a, b in zip(t, t[1:])][-3:]
+        mean = sum(gaps) / len(gaps)
+        if mean < 2.5 or any(abs(g - mean) > tolerance * mean for g in gaps):
+            return None  # zu kurz (Start-Tröpfeln im 2-s-Takt) oder unregelmäßig
+        return mean
+
+    def wait_for_foreign(self, max_wait: float) -> bool:
+        """Bis zum nächsten Fremdkommando warten (Ereignisse werden weiterverarbeitet)."""
+        n = self.foreign_commands
+        end = self.clock() + max_wait
+        while self.foreign_commands == n and self.clock() < end:
+            self.pump(0.1)
+        return self.foreign_commands != n
 
     def drain(self, seconds: float) -> None:
         """Eingehende Pakete eine Zeit lang verarbeiten/verwerfen (Einschwingen nach dem Öffnen)."""

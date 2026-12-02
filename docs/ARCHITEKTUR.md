@@ -28,6 +28,8 @@ flowchart LR
    - **Fremdkommando-Erkennung:** Antworten auf Kommandos, die wir nicht gesendet haben, werden gezählt, geloggt und lösen ein Neusetzen des Scans aus.
    - **Scan-Watchdog** (`scan_watchdog_s`): Bleibt jedes Advertisement aus, wird der Scan neu gesetzt.
    - Vor jedem Verbindungsaufbau wird der Scan unbedingt abgeschaltet.
+   - **Taktbindung (`phase_lock`):** dbus-ble-sensors schickt alle 10 s „Scan an“ (ANALYSE B13). Der Stack lernt die Periode aus den fremden Antworten und legt jeden Verbindungsaufbau direkt hinter einen Taktschlag. So bleiben ~10 s ungestörte Funkzeit; eine Sitzung braucht ohne Trigger 1–3 s, mit Trigger ~6 s.
+   - Fremdes „Scan an“ während einer Verbindung wird sofort mit „Scan aus“ beantwortet. Bei laufendem eigenem Scan wird nur neu gesetzt, wenn danach nichts mehr empfangen wird (kein Dauer-Neusetzen im 10-s-Takt).
 2. Darauf läuft ein eigener minimaler BLE-Central-Stack in reinem Python (`truma_lc/hci/stack.py`): passiver Scan, LE-Verbindung, ATT-Discovery, Lesen und Write-Command. Er beantwortet MTU-, Parameter-Update- und Server-Anfragen des Sensors und lehnt Pairing ab.
 3. Der Dongle hängt an einem USB-Verlängerungskabel (z. B. 1–3 m) **nahe am Gaskasten und weg von der Pi-WLAN-Antenne**. Räumliche Trennung ist die einzige Maßnahme gegen die 2,4-GHz-Koexistenz, die ohne Zusatzelektronik wirkt.
 4. Ruuvi, SmartBatterySense und PhoenixLoader bleiben unverändert auf dem Onboard-Bluetooth.

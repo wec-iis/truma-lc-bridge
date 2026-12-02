@@ -91,7 +91,7 @@ class Service:
             connect_timeout_s=rc.connect_timeout_s, trigger_mode=rc.trigger_mode,
             trigger_min_interval_s=rc.trigger_min_interval_s, conn_interval_max_ms=rc.conn_interval_max_ms,
             measure_wait_s=rc.measure_wait_s, adv_log_path=rc.adv_log_path,
-            settle_s=rc.settle_s, settle_max_s=rc.settle_max_s, scan_watchdog_s=rc.scan_watchdog_s,
+            settle_s=rc.settle_s, settle_max_s=rc.settle_max_s, phase_lock=rc.phase_lock, scan_watchdog_s=rc.scan_watchdog_s,
         )
         targets = [Target(addr, b.schedule) for addr, b in self.bottles.items()]
         self.worker = HciWorker(

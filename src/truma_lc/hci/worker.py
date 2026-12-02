@@ -24,7 +24,7 @@ from ..protocol import (
     Reading,
     decode_measurement,
 )
-from .stack import Advertisement, AttError, Central, HciError, Transport
+from .stack import OP_LE_SET_SCAN_PARAMS, Advertisement, AttError, Central, HciError, Transport
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +55,9 @@ class WorkerConfig:
     settle_max_s: float = 40.0  # … höchstens aber so lange
     # Kein einziges Advertisement (irgendeines Geräts) so lange -> Scan neu setzen
     scan_watchdog_s: float = 120.0
+    # Verbindungen in die Lücke hinter dem 10-s-Takt von dbus-ble-sensors legen
+    phase_lock: bool = True
+    phase_window_s: float = 7.0   # so viel freie Zeit bis zum nächsten Fremdkommando verlangen
 
 
 class HciWorker(threading.Thread):
@@ -122,6 +125,7 @@ class HciWorker(threading.Thread):
 
     def _loop(self, central: Central, until: Optional[float] = None) -> None:
         self._foreign_seen = central.foreign_commands
+        self._check_scan_at: Optional[float] = None
         self.scan_restarts = getattr(self, "scan_restarts", 0)
         central.start_scan(self.cfg.scan_interval_ms, self.cfg.scan_window_ms, active=False)
         while not self._stop.is_set() and (until is None or self.clock() < until):
@@ -134,14 +138,27 @@ class HciWorker(threading.Thread):
                     break
 
     def _guard_scan(self, central: Central) -> None:
-        """Scan nach Fremdzugriff oder langer Funkstille neu setzen."""
+        """Scan nach Fremdzugriff oder langer Funkstille neu setzen.
+
+        - fremdes 'Set Scan Parameters' (0x200B): sofort neu setzen (Fenster/Intervall verstellt)
+        - fremdes 'Set Scan Enable' (0x200C): Der 10-s-Takt von dbus-ble-sensors schaltet nur EIN
+          und ist bei laufendem Scan harmlos. Neu setzen nur, wenn danach 3 s lang nichts mehr
+          empfangen wird (dann war es ein 'Scan aus')."""
+        now = self.clock()
         reason = None
         if central.foreign_commands > self._foreign_seen:
             self._foreign_seen = central.foreign_commands
-            reason = (f"fremdes HCI-Kommando 0x{central.last_foreign_opcode:04X} auf dem Dongle "
-                      "(vermutlich dbus-ble-sensors per Raw-HCI)")
-        elif (central.last_advertisement_at is not None
-              and self.clock() - central.last_advertisement_at > self.cfg.scan_watchdog_s):
+            if central.last_foreign_opcode == OP_LE_SET_SCAN_PARAMS:
+                reason = "fremde Scan-Parameter (dbus-ble-sensors per Raw-HCI)"
+            else:
+                self._check_scan_at = now + 3.0
+        if reason is None and self._check_scan_at is not None and now >= self._check_scan_at:
+            self._check_scan_at = None
+            if (central.last_advertisement_at is None or central.last_foreign_at is None
+                    or central.last_advertisement_at < central.last_foreign_at):
+                reason = "nach fremdem Scan-Kommando nichts mehr empfangen"
+        if (reason is None and central.last_advertisement_at is not None
+                and now - central.last_advertisement_at > self.cfg.scan_watchdog_s):
             reason = f"seit {self.cfg.scan_watchdog_s:.0f}s kein Advertisement empfangen"
         if reason:
             log.warning("Scan wird neu gesetzt: %s", reason)
@@ -172,6 +189,7 @@ class HciWorker(threading.Thread):
         handle = None
         t0 = self.clock()
         try:
+            self._align_to_foreign_gap(central)
             central.stop_scan(force=True)
             timings: dict[str, float] = {}
             t = self.clock()
@@ -206,6 +224,24 @@ class HciWorker(threading.Thread):
             except HciError as exc:
                 log.warning("Scan-Neustart fehlgeschlagen: %s", exc)
 
+
+    def _align_to_foreign_gap(self, central: Central) -> None:
+        """Verbindungsaufbau direkt hinter ein periodisches Fremdkommando legen.
+
+        Fremdes 'Scan an' während Verbindungsaufbau/-sitzung führte im Feld zu Abbrüchen
+        (0x3E, 0x08). Ist eine Periode erkennbar und reicht die Restzeit nicht, warten wir
+        auf das nächste Fremdkommando und verbinden sofort danach."""
+        if not self.cfg.phase_lock:
+            return
+        period = central.foreign_period()
+        if period is None or central.last_foreign_at is None:
+            return
+        remaining = period - (self.clock() - central.last_foreign_at)
+        if remaining >= self.cfg.phase_window_s:
+            return
+        if central.wait_for_foreign(remaining + 1.5):
+            self.phase_waits = getattr(self, "phase_waits", 0) + 1
+            log.debug("Verbindung hinter Fremdkommando gelegt (Periode %.1fs)", period)
 
     def _session(self, central: Central, handle: int, addr: str, timings: dict,
                  trigger: bool) -> tuple[Reading, bytes]:
