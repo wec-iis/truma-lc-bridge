@@ -375,6 +375,10 @@ def cmd_hci_read(args) -> None:
         if args.list:
             for uuid, vh in sorted(chars.items(), key=lambda kv: kv[1]):
                 print(f"  0x{vh:04X}  {uuid}")
+        if args.dump:
+            t = time.monotonic()
+            _dump_chars(c, h, chars)
+            phase("Dump aller Charakteristiken", t)
         if args.info:
             t = time.monotonic()
             for short, label in INFO_CHARS:
@@ -452,6 +456,7 @@ def cmd_adv_check(args) -> None:
         c.t.close()
         sys.exit("Sensor nicht gefunden")
     pw, plain = None, None
+    dumped: dict = {}
     if args.password:
         pw = bytes.fromhex(args.password)
     elif os.path.exists(args.state):
@@ -478,6 +483,8 @@ def cmd_adv_check(args) -> None:
             if pw is None:
                 pw = c.read(h, chars[UUID_PASSWORD])
             cipher = c.read(h, chars[UUID_MEASUREMENT])  # ohne Trigger: kein Ultraschall
+            if args.dump:
+                dumped.update(_dump_chars(c, h, chars))
             plain = rc4(derive_key(pw), cipher)
         except HciError as exc:
             starts = [ts for ts, txt in c.timeline if "Verbindungsaufbau" in txt]
@@ -504,7 +511,7 @@ def cmd_adv_check(args) -> None:
         print("Weder Referenz noch Passwort: nur Rohdaten und wechselnde Bytes werden gezeigt.")
     print(f"Höre {args.seconds}s {'aktiv' if args.active else 'passiv'} zu …\n")
 
-    stats = {"adv": 0, "unique": set(), "hits": []}
+    stats = {"adv": 0, "unique": set(), "hits": [], "samples": {}}
     prev = {}
 
     def on_adv(adv):
@@ -514,6 +521,9 @@ def cmd_adv_check(args) -> None:
         if adv.data in stats["unique"]:
             return
         stats["unique"].add(adv.data)
+        for cid, data in adv.manufacturer.items():
+            if len(data) == 8:  # Zähler steckt in den "Company-ID"-Bytes
+                stats["samples"][cid.to_bytes(2, "little")] = data
         kind = {0: "ADV_IND", 1: "DIRECT", 2: "SCAN_IND", 3: "NONCONN", 4: "SCAN_RSP"}.get(adv.event_type, "?")
         stamp = f"{time.strftime('%H:%M:%S')} {time.monotonic() - t0:7.1f}s {kind:<8} rssi={adv.rssi}"
         print(f"{stamp} roh={adv.data.hex()}")
@@ -601,6 +611,10 @@ def cmd_adv_check(args) -> None:
         c.t.close()
     print(f"\n{stats['adv']} Advertisements des Sensors, {len(stats['unique'])} verschiedene "
           f"(insgesamt {heard['n']} von {len(heard['devices'])} Geräten gehört).")
+    if dumped:
+        cand = _test_key_candidates(dumped, sorted(stats["samples"].items()), plain)
+        print(f"\nSchlüsselsuche mit {len(dumped)} gelesenen Werten über {len(stats['samples'])} "
+              f"Scan-Antwort-Varianten: " + ("; ".join(cand) if cand else "kein Treffer"))
     if stats["hits"]:
         print("TREFFER – Messwerte stecken offenbar im Advertisement (H1):")
         for name, what in sorted(set(stats["hits"])):
@@ -609,6 +623,66 @@ def cmd_adv_check(args) -> None:
         print("Kein Treffer: Der aktuelle Messwert ließ sich in keinem Advertisement-Feld finden "
               "(weder direkt noch mit dem GATT-Schlüssel per RC4 ab beliebigem Offset). "
               "Andere Kodierungen sind damit nicht ausgeschlossen.")
+
+
+def _dump_chars(c, h, chars: dict) -> dict:
+    """Alle lesbaren Charakteristiken lesen und mit Deutungshilfen ausgeben."""
+    import struct as _st
+
+    from truma_lc.hci.stack import HciError
+
+    values = {}
+    print("\nDump aller Charakteristiken (Handle, UUID, Wert):")
+    for uuid, vh in sorted(chars.items(), key=lambda kv: kv[1]):
+        try:
+            v = c.read(h, vh)
+        except HciError as exc:
+            print(f"  0x{vh:04X}  {uuid}  <{getattr(exc, 'status', None) and hex(exc.status) or exc}>")
+            continue
+        values[uuid] = v
+        txt = v.decode("ascii", "replace") if v and all(32 <= b < 127 for b in v) else ""
+        hints = []
+        if len(v) >= 4:
+            for name, fmt in (("u32le", "<I"), ("u32be", ">I")):
+                x = _st.unpack(fmt, v[:4])[0]
+                if 1577836800 <= x <= 1893456000:  # 2020..2030 als Unix-Zeit
+                    hints.append(f"{name}={time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(x))} UTC?")
+                elif 0 < x < 10 * 365 * 86400 and name == "u32le":
+                    hints.append(f"u32le={x} (≈{x / 86400:.1f} d, falls Sekunden)")
+        if len(v) == 2:
+            hints.append(f"u16le={_st.unpack('<H', v)[0]} u16be={_st.unpack('>H', v)[0]}")
+        shown = repr(txt) if txt else ""
+        print(f"  0x{vh:04X}  {uuid}  {v.hex() or '(leer)'}  {shown} {' '.join(hints)}")
+    return values
+
+
+def _test_key_candidates(values: dict, samples: list, plain) -> list:
+    """Jeden gelesenen Wert als RC4-Schlüssel (pur, mit Zähler, XOR 'TRUMA') für die
+    Scan-Antwort-Nutzlast probieren. samples = [(zähler2, nutzlast8)], plain = GATT-Klartext."""
+    from truma_lc.protocol import KEY_MASK, rc4
+
+    if not plain or not samples:
+        return []
+    known = {i: plain[i] for i in (0, 1, 2, 3, 4, 6, 7)}
+    hits = []
+    for uuid, v in values.items():
+        if len(v) < 4:
+            continue
+        bases = {"wert": v}
+        if len(v) == 5:
+            bases["wert^TRUMA"] = bytes(a ^ b for a, b in zip(v, KEY_MASK))
+        for bn, b in bases.items():
+            for form in ("k", "k+c", "c+k", "k+crev", "crev+k"):
+                good = 0
+                for ctr, ct in samples:
+                    key = {"k": b, "k+c": b + ctr, "c+k": ctr + b, "k+crev": b + ctr[::-1],
+                           "crev+k": ctr[::-1] + b}[form]
+                    pt = bytes(x ^ y for x, y in zip(ct, rc4(key, bytes(8))))
+                    if sum(pt[i] == val for i, val in known.items()) >= 6:
+                        good += 1
+                if good:
+                    hits.append(f"{uuid} ({bn}, RC4 {form}): {good}/{len(samples)} Proben plausibel")
+    return hits
 
 
 def _trigger_measurement(c, target: str, addr_type: int, pw) -> None:
@@ -670,6 +744,8 @@ def main() -> None:
     ac.add_argument("--state", default="/data/truma-lc/state.json",
                     help="Zustandsdatei des Dienstes (Passwort wird dort gesucht)")
     ac.add_argument("--no-reference", action="store_true", help="keine Verbindung, nur zuhören")
+    ac.add_argument("--dump", action="store_true",
+                    help="bei der Referenzmessung alle Charakteristiken lesen und als Schlüssel testen")
     ac.add_argument("--burst-every", type=float, default=0,
                     help="nur alle N s aktiv scannen (mit --active; schont den Sensor), z. B. 60")
     ac.add_argument("--burst-on", type=float, default=3.0, help="Dauer je aktivem Scan-Burst in s")
@@ -697,6 +773,7 @@ def main() -> None:
     hr.add_argument("--no-trigger", action="store_true")
     hr.add_argument("--list", action="store_true", help="alle Charakteristiken auflisten")
     hr.add_argument("--info", action="store_true", help="Hersteller/Firmware/Batterie (Standard-GATT) lesen")
+    hr.add_argument("--dump", action="store_true", help="alle lesbaren Charakteristiken auslesen (Forschung)")
     hr.add_argument("--allow-non-usb", action="store_true")
     hr.add_argument("--param-policy", choices=("keep", "fast", "accept"), default="keep",
                     help="Umgang mit dem Intervallwunsch des Sensors (Default keep = kein Wechsel)")
