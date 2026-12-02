@@ -106,3 +106,10 @@ def test_trigger_policy_auto():
     c.t += 21600
     assert s.wants_trigger("auto", 21600)            # spätestens nach 6 h
     assert s.wants_trigger("always", 21600) and not s.wants_trigger("never", 0)
+
+
+def test_soft_failure_retries_soon_without_growing_backoff():
+    s, c = sched(backoff_initial_s=60)
+    s.note_failure()
+    s.note_soft_failure(retry_s=20)
+    assert s.next_allowed - c.t == 20 and s.failures == 1

@@ -113,6 +113,11 @@ class DeviceSchedule:
             self.current_interval = base
         self.next_allowed = now + self._jittered(self.current_interval)
 
+    def note_soft_failure(self, retry_s: float = 20.0) -> None:
+        """Verbindungsaufbau scheiterte, bevor eine Sitzung lief (z. B. 0x3E): kaum Sensorlast,
+        daher bald erneut versuchen, ohne den Backoff zu verlängern (Budget gilt weiter)."""
+        self.next_allowed = self.clock() + self._jittered(retry_s)
+
     def note_failure(self) -> None:
         now = self.clock()
         self.failures += 1

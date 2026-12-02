@@ -96,7 +96,11 @@ class AttError(HciError):
 
 
 class Disconnected(HciError):
-    pass
+    """Verbindung getrennt; .reason = HCI-Trennungsgrund (z. B. 0x08, 0x3E)."""
+
+    def __init__(self, msg: str, reason: Optional[int] = None) -> None:
+        super().__init__(msg)
+        self.reason = reason
 
 
 def addr_to_bytes(addr: str) -> bytes:
@@ -538,7 +542,7 @@ class Central:
             if handle in self._disconnected:
                 reason = self.disconnect_reasons.get(handle)
                 raise Disconnected(f"Verbindung getrennt (Grund {DISCONNECT_REASONS.get(reason, '?')}"
-                                   f"{'' if reason is None else f', 0x{reason:02X}'})")
+                                   f"{'' if reason is None else f', 0x{reason:02X}'})", reason)
             if self.clock() >= deadline:
                 since = ("nie" if self.last_acl_rx_at is None
                          else f"vor {self.clock() - self.last_acl_rx_at:.1f}s")

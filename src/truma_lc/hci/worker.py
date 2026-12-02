@@ -24,7 +24,8 @@ from ..protocol import (
     Reading,
     decode_measurement,
 )
-from .stack import OP_LE_SET_SCAN_PARAMS, Advertisement, AttError, Central, HciError, Transport
+from .stack import (OP_LE_SET_SCAN_PARAMS, Advertisement, AttError, Central, Disconnected, HciError,
+                    Transport)
 
 log = logging.getLogger(__name__)
 
@@ -213,7 +214,10 @@ class HciWorker(threading.Thread):
                      (sched.current_interval or 0) / 60)
             self.on_reading(addr, reading, target.rssi, password)
         except Exception as exc:  # noqa: BLE001
-            sched.note_failure()
+            if isinstance(exc, Disconnected) and exc.reason == 0x3E:
+                sched.note_soft_failure()   # Aufbau gescheitert: Sensor war noch nicht in einer Sitzung
+            else:
+                sched.note_failure()
             start = t0
             log.warning("%s: Ablauf vor dem Fehler:\n%s", addr, "\n".join(
                 f"  {ts - start:+6.2f}s  {txt}" for ts, txt in central.timeline if ts >= start - 12))

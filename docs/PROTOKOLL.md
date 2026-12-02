@@ -74,3 +74,19 @@ Der Sensor fordert nach dem Verbindungsaufbau ein Intervall von 15–1000 ms an 
 | SCAN_RSP (nur bei aktivem Scan) | Typ 0x09 Name = `"T"` + 1 Binärbyte (beobachtet 0xA9) + letzte 12 Ziffern der Seriennummer · Typ 0xFF Herstellerdaten = 2 Byte „Company-ID“ (beobachtet `00 F7`) + **8 Byte** Nutzlast | 8 Byte entsprechen der Länge des Messwerts. Mit dem GATT-Schlüssel (RC4, inkl. Varianten mit Company-ID-Bytes, MAC, verworfenem Schlüsselstrom bis 1090 Byte) **nicht** entschlüsselbar. In 60 s nur eine Variante |
 
 Laut Vorbild steht bei konfiguriertem Flaschentyp dessen Bezeichnung statt der Seriennummer im Namen, und die ersten Bytes der Herstellerdaten wechseln je Paket. Ob die 8 Byte den Messwert tragen, ist offen (H1). Nächster Schritt: Varianten über längere Zeit sammeln und mit ausgelösten Messungen korrelieren (`adv-check --burst-every 60 --trigger-after …`).
+
+### Herstellerdaten der Scan-Antwort: Zähler + 8 Byte (Feld 2026-12-02, 23:19–23:31)
+
+| Zeit | Byte 0–1 | Nutzlast (8 Byte) |
+|------|----------|-------------------|
+| früherer Lauf | 00 F7 | ae774267b799e12a |
+| 23:19:54 | 00 F8 | 5ae466b8fbdfc14e |
+| 23:20:53 | 00 F9 | 71edc8a0e56118b5 |
+| 23:24:55 | 00 FA | d77346813f2fe79f |
+| 23:25:54 | 00 FB | 5e40be53f819affb |
+| 23:30:54 | 00 FC | 8a1e7e181c50a605 |
+
+- Byte 0–1 sind ein **16-Bit-Zähler (Big Endian)**, kein fester Hersteller-Code. Er steigt in unregelmäßigen Abständen (1–5 min; Abtastung nur alle 60 s). Das erklärt die Beobachtung im Vorbild, dass sich die „Hersteller-ID“ ändert.
+- Bei jedem Zählerschritt ändern sich alle 8 Byte, und die XOR-Differenzen aufeinanderfolgender Nutzlasten sehen zufällig aus → vermutlich eine Verschlüsselung mit dem Zähler als Nonce.
+- **Nicht entschlüsselbar** mit: RC4 (Passwort, GATT-Schlüssel, „TRUMA“, MAC, Seriennummer, jeweils kombiniert mit dem Zähler in 5 Formen), fortlaufendem RC4-Strom mit zählerabhängigem Offset, AES-Keystream (Schlüssel aus Passwort/GATT-Schlüssel/MAC/Seriennummer, 3 Auffüllarten; Zählerblock in mehreren Positionen). Geprüft gegen die bekannten Klartext-Bytes 0–4, 6, 7.
+- *Vermutungen (unbelegt):* (a) Der Schlüssel stammt aus der Kopplung mit App bzw. iNet-X-Panel und nicht aus dem GATT-Passwort. (b) Der Zähler zählt die autonomen Messungen des Sensors (würde H4 stützen).
