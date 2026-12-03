@@ -22,12 +22,18 @@ chmod +x "$SVC_DIR/run" "$SVC_DIR/log/run"
 
 [ -f "$RC" ] || printf '#!/bin/sh\n' > "$RC"
 if ! grep -q "$BEGIN" "$RC"; then
-  {
-    echo "$BEGIN"
-    echo "mkdir -p /var/log/$NAME"
-    echo "[ -e $LINK ] || ln -s $SVC_DIR $LINK"
-    echo "$END"
-  } >> "$RC"
+  # Block VOR ein abschließendes "exit 0" setzen (VenusOS_BLE legt rc.local mit exit 0 an);
+  # dahinter würde er beim Booten nie ausgeführt.
+  TMP="$RC.tmp.$$"
+  awk -v b="$BEGIN" -v e="$END" -v n="$NAME" -v l="$LINK" -v d="$SVC_DIR" '
+    function block() {
+      print b; print "mkdir -p /var/log/" n; print "[ -e " l " ] || ln -s " d " " l; print e
+    }
+    /^[[:space:]]*exit[[:space:]]+0[[:space:]]*$/ && !done { block(); done = 1 }
+    { print }
+    END { if (!done) block() }
+  ' "$RC" > "$TMP"
+  mv "$TMP" "$RC"
 fi
 chmod +x "$RC"
 [ -e "$LINK" ] || ln -s "$SVC_DIR" "$LINK"
