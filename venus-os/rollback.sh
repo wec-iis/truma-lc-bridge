@@ -50,7 +50,9 @@ done
 
 # 4) VenusOS_BLE mit Originalstand neu starten
 if command -v svc >/dev/null 2>&1 && [ -e "$SERVICE/victron-ble-dbus" ]; then
-  svc -t "$SERVICE/victron-ble-dbus" && echo "  victron-ble-dbus neu gestartet"
+  # -k statt -t: VenusOS_BLE reagiert nicht auf SIGTERM (Signal-Handler in asyncio,
+  # Hauptschleife blockiert in GLib) – Feld 2026-12-03
+  svc -k "$SERVICE/victron-ble-dbus" && echo "  victron-ble-dbus neu gestartet"
 fi
 
 if [ "$PURGE" = yes ]; then

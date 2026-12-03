@@ -38,5 +38,7 @@ Konfiguration und Zustand unter `/data/truma-lc` bleiben erhalten. Mit `--purge`
 
 ## Fallstricke
 
+- **VenusOS_BLE neu starten nur mit `svc -k`.** `svc -t` hat im Feld nichts bewirkt: Der Prozess fängt SIGTERM über asyncio ab, seine Hauptschleife blockiert aber in GLib (vermutete Ursache, `__main__.py`). Alter Code bleibt dann im Speicher.
+
 - **VenusOS_BLE aktualisieren** (z. B. neue Version einspielen) überschreibt den Patch, die Zeile `adapter_address` bleibt aber in `config.toml` stehen → VenusOS_BLE startet nicht. Nach jedem Update den Patch neu einspielen oder die Zeile entfernen.
 - **Venus-OS-Update** ersetzt die Systempartition. Alles hier liegt unter `/data` und bleibt erhalten, ebenso der Boot-Eintrag in `/data/rc.local`.

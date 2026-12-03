@@ -117,7 +117,7 @@ cd /data/victron-ble-dbus && patch -p1 < /data/truma-lc-bridge/contrib/venusos_b
 ```
 Danach in `/data/victron-ble-dbus/config.toml` unter `[venus_dbus]` `adapter_address = "<ONBOARD-MAC>"` eintragen und den Dienst neu starten:
 ```bash
-svc -t /service/victron-ble-dbus
+svc -k /service/victron-ble-dbus
 ```
 Kontrolle nach **jedem** Reboot:
 ```bash
