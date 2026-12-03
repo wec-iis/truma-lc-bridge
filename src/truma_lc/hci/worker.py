@@ -46,6 +46,7 @@ class WorkerConfig:
     connect_timeout_s: float = 10.0
     conn_interval_max_ms: float = 30.0      # Obergrenze beim Annehmen der Sensor-Wunschparameter
     conn_param_policy: str = "keep"         # keep | fast | accept
+    connect_interval_ms: tuple = (100.0, 200.0)  # Intervall beim Aufbau (PPCP des Sensors)
     trigger_mode: str = "auto"              # always | never | auto (Energie sparen)
     trigger_min_interval_s: float = 21600.0  # auto: höchstens alle 6 h auslösen
     measure_wait_s: float = 3.0
@@ -106,6 +107,7 @@ class HciWorker(threading.Thread):
                 central.on_advertisement = self._on_adv
                 central.fast_interval_max = max(6, int(self.cfg.conn_interval_max_ms / 1.25))
                 central.param_policy = self.cfg.conn_param_policy
+                central.conn_interval_range = tuple(max(6, int(v / 1.25)) for v in self.cfg.connect_interval_ms)
                 waited = central.drain_until_quiet(self.cfg.settle_s, self.cfg.settle_max_s)
                 if central.foreign_commands:
                     log.info("Einschwingen %.0fs: %d fremde HCI-Kommandos (dbus-ble-sensors) abgewartet",

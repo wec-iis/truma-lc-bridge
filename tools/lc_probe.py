@@ -174,6 +174,8 @@ def _central(args):
     c = Central(UserChannel.open(a.index))
     c.fast_interval_max = max(6, int(getattr(args, "max_interval_ms", 30.0) / 1.25))
     c.param_policy = getattr(args, "param_policy", "keep")
+    ci = getattr(args, "connect_interval", "100-200").split("-")
+    c.conn_interval_range = (max(6, int(float(ci[0]) / 1.25)), max(6, int(float(ci[-1]) / 1.25)))
     # Einschwingen: dbus-ble-sensors öffnet den Dongle nach INDEX_REMOVED evtl. per Raw-HCI neu
     waited = c.drain_until_quiet(6.0, 40.0)
     if c.foreign_commands:
@@ -763,6 +765,8 @@ def main() -> None:
     ac.add_argument("--active", action="store_true",
                     help="aktiver Scan: auch Scan-Antworten (SCAN_RSP) prüfen – kostet Sensorenergie, kurz halten")
     ac.add_argument("--allow-non-usb", action="store_true")
+    ac.add_argument("--connect-interval", default="100-200",
+                    help="Verbindungsintervall beim Aufbau in ms, z. B. 100-200 (Default) oder 30-50")
     ac.add_argument("--param-policy", choices=("keep", "fast", "accept"), default="keep",
                     help="Umgang mit dem Intervallwunsch des Sensors (Default keep = kein Wechsel)")
     ac.add_argument("--max-interval-ms", type=float, default=30.0,
@@ -785,6 +789,8 @@ def main() -> None:
     hr.add_argument("--info", action="store_true", help="Hersteller/Firmware/Batterie (Standard-GATT) lesen")
     hr.add_argument("--dump", action="store_true", help="alle lesbaren Charakteristiken auslesen (Forschung)")
     hr.add_argument("--allow-non-usb", action="store_true")
+    hr.add_argument("--connect-interval", default="100-200",
+                    help="Verbindungsintervall beim Aufbau in ms, z. B. 100-200 (Default) oder 30-50")
     hr.add_argument("--param-policy", choices=("keep", "fast", "accept"), default="keep",
                     help="Umgang mit dem Intervallwunsch des Sensors (Default keep = kein Wechsel)")
     hr.add_argument("--max-interval-ms", type=float, default=30.0,

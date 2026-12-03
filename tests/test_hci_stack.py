@@ -381,3 +381,13 @@ def test_switching_from_passive_to_active_scan_reconfigures():
     assert fake.scan_type_active is True and fake.scan_enabled
     c.start_scan(100, 100, active=True)    # unverändert -> keine neuen Kommandos nötig
     assert c.scan_active
+
+
+def test_connect_uses_configured_interval():
+    fake, c, _ = make()
+    c.init()
+    seen = []
+    orig = fake._on_cmd
+    fake._on_cmd = lambda op, prm: (seen.append(prm) if op == s.OP_LE_CREATE_CONN else None, orig(op, prm))
+    c.connect(fake.address, fake.address_type)
+    assert struct.unpack_from("<HH", seen[0], 13) == (80, 160)   # 100–200 ms (PPCP)

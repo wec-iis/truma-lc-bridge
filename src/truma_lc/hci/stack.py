@@ -196,6 +196,10 @@ class Central:
         self.applied_params: list[tuple[int, int, int, int]] = []
         self.fast_interval_max = 24  # 30 ms in 1,25-ms-Einheiten
         self.param_policy = "keep"   # keep | fast | accept (siehe _on_signal)
+        # Intervall beim Verbindungsaufbau (1,25-ms-Einheiten). Default = bevorzugte Parameter
+        # des Sensors (Charakteristik 2A04 PPCP: 100–200 ms, Feld 2026-12-03). Vorher 30–50 ms;
+        # Vermutung H21: häufige Aufbaufehler 0x3E hängen damit zusammen.
+        self.conn_interval_range = (80, 160)
         self.conn_interval: Optional[int] = None
         self.timeline: list[tuple[float, str]] = []  # Ablaufprotokoll zur Fehlersuche
 
@@ -487,12 +491,13 @@ class Central:
         self._conn_complete = None
         self.conn_interval = None
         self.note(f"Verbindungsaufbau zu {address} startet")
+        imin, imax = self.conn_interval_range
         params = struct.pack(
             "<HHBB6sBHHHHHH",
             0x0060, 0x0030,          # Scan-Intervall/-Fenster beim Verbinden (60/30 ms)
             0, address_type, addr_to_bytes(address),
             0,                        # eigene Adresse: öffentlich
-            0x0018, 0x0028,           # Verbindungsintervall 30–50 ms
+            imin, imax,               # Verbindungsintervall (Default 100–200 ms = PPCP des Sensors)
             0, 0x01F4,                # Latenz 0, Supervision-Timeout 5 s
             0, 0,
         )

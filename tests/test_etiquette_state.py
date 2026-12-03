@@ -130,3 +130,19 @@ def test_soft_failure_retries_soon_without_growing_backoff():
     s.note_failure()
     s.note_soft_failure(retry_s=20)
     assert s.next_allowed - c.t == 20 and s.failures == 1
+
+
+def test_manual_request_respects_failure_wait():
+    s, c = sched(max_attempts_per_hour=100)
+    c.t += 120
+    s.note_advertisement()
+    assert s.request_now()
+    s.note_attempt()
+    s.note_soft_failure(retry_s=20)
+    c.t += 10
+    s.note_advertisement()
+    ok, why = s.should_connect()
+    assert not ok and "Wartezeit nach Fehler" in why   # Feld: vorher sofortige Wiederholung
+    c.t += 11
+    s.note_advertisement()
+    assert s.should_connect()[0]                       # manuell: Intervall weiter umgangen

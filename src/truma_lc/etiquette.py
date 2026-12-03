@@ -51,6 +51,7 @@ class DeviceSchedule:
     attempts: list[float] = field(default_factory=list)
     manual_request: bool = False
     current_interval: Optional[float] = None
+    retry_not_before: float = 0.0   # Wartezeit nach Fehlern – gilt auch für manuelle Anforderungen
     last_trigger: Optional[float] = None
 
     def note_advertisement(self) -> None:
@@ -80,6 +81,8 @@ class DeviceSchedule:
         now = self.clock()
         if not self._budget_left(now):
             return False, "Stundenbudget erschöpft"
+        if now < self.retry_not_before:
+            return False, f"Wartezeit nach Fehler noch {self.retry_not_before - now:.0f}s"
         if not self.manual_request and now < self.next_allowed:
             return False, f"wartet noch {self.next_allowed - now:.0f}s"
         if self.cfg.require_advertisement:
@@ -126,14 +129,15 @@ class DeviceSchedule:
 
     def note_soft_failure(self, retry_s: float = 20.0) -> None:
         """Verbindungsaufbau scheiterte, bevor eine Sitzung lief (z. B. 0x3E): kaum Sensorlast,
-        daher bald erneut versuchen, ohne den Backoff zu verlängern (Budget gilt weiter)."""
-        self.next_allowed = self.clock() + self._jittered(retry_s)
+        daher bald erneut versuchen, ohne den Backoff zu verlängern (Budget gilt weiter).
+        Gilt auch für manuelle Anforderungen (Feld 2026-12-03: 3 Versuche in 20 s nach Tastendruck)."""
+        self.next_allowed = self.retry_not_before = self.clock() + self._jittered(retry_s)
 
     def note_failure(self) -> None:
         now = self.clock()
         self.failures += 1
         delay = min(self.cfg.backoff_max_s, self.cfg.backoff_initial_s * 2 ** (self.failures - 1))
-        self.next_allowed = now + self._jittered(delay)
+        self.next_allowed = self.retry_not_before = now + self._jittered(delay)
 
 
 @contextlib.contextmanager

@@ -31,6 +31,7 @@ class RadioConfig:
     connect_timeout_s: float = 10.0
     conn_interval_max_ms: float = 30.0
     conn_param_policy: str = "keep"
+    connect_interval_ms: tuple = (100.0, 200.0)
     trigger_mode: str = "auto"              # always | never | auto
     trigger_min_interval_s: float = 21600.0
     measure_wait_s: float = 3.0
@@ -78,6 +79,12 @@ def load(path: str) -> AppConfig:
         rc.connect_timeout_s = r.getfloat("connect_timeout_s", rc.connect_timeout_s)
         rc.conn_interval_max_ms = r.getfloat("conn_interval_max_ms", rc.conn_interval_max_ms)
         rc.conn_param_policy = r.get("conn_param_policy", rc.conn_param_policy).strip().lower()
+        ci = (r.get("connect_interval_ms") or "").strip()
+        if ci:
+            lo, _, hi = ci.replace("–", "-").partition("-")
+            rc.connect_interval_ms = (float(lo), float(hi or lo))
+            if not 7.5 <= rc.connect_interval_ms[0] <= rc.connect_interval_ms[1] <= 4000:
+                raise ValueError("[radio] connect_interval_ms muss z. B. 100-200 sein (7,5…4000 ms)")
         if rc.conn_param_policy not in ("keep", "fast", "accept"):
             raise ValueError("[radio] conn_param_policy muss keep, fast oder accept sein")
         rc.trigger_mode = _trigger_mode(r.get("trigger_measurement", rc.trigger_mode))
