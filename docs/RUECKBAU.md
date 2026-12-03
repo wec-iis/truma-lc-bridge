@@ -28,7 +28,7 @@ Konfiguration und Zustand unter `/data/truma-lc` bleiben erhalten. Mit `--purge`
 
 | Änderung | Wo | Rückweg | Hinweis |
 |----------|----|---------|---------|
-| truma-lc-bridge-Dienst | `/service/truma-lc-bridge` (Link), Block in `/data/rc.local` | `uninstall.sh` (Teil von `rollback.sh`) | – |
+| truma-lc-bridge-Dienst | `/service/truma-lc-bridge` (Link auf `/data/truma-lc/service`), Block in `/data/rc.local` | `uninstall.sh` (Teil von `rollback.sh`) | – |
 | Dongle exklusiv belegt | nur zur Laufzeit | Dienst stoppen. Beim Schließen des Sockets gibt der Kernel den Dongle an BlueZ zurück (`hci_sock_release`: `HCI_USER_CHANNEL` löschen, `mgmt_index_added`). Notfalls Dongle abziehen oder rebooten. | [Kernel-Quelle](https://github.com/raspberrypi/linux/blob/rpi-6.6.y/net/bluetooth/hci_sock.c) |
 | Patch VenusOS_BLE | 3 Python-Dateien + Beispielkonfiguration | `rollback.sh`; alternativ `patch -R -p1 < …/0001-adapter-by-mac.patch` | – |
 | `adapter_address` in `config.toml` | `/data/victron-ble-dbus/config.toml` | `rollback.sh` bzw. Zeile löschen | **Pflicht zusammen mit dem Code.** Das originale VenusOS_BLE bricht mit dieser Zeile beim Start ab (`TypeError … unexpected keyword argument 'adapter_address'`, hier nachgestellt). |

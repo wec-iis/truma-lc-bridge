@@ -98,7 +98,13 @@ ssh root@venus.local svc -t /service/truma-lc-bridge
 ssh root@venus.local "dbus -y | grep truma_lc; tail -n 30 /var/log/truma-lc-bridge/current"
 ```
 
-### Mehrere Bluetooth-Adapter: hci-Nummern sind nicht stabil
+#### Aktualisieren
+```bash
+sh /data/truma-lc-bridge/venus-os/update.sh
+```
+Lädt die neue Version, hält den Dienst sauber an, tauscht den Code und startet neu. Konfiguration und Zustand unter `/data/truma-lc` bleiben erhalten. **Nicht** den Code-Ordner per `rm -rf` ersetzen, solange der Dienst läuft. Bis Commit 94158a6 lag die Dienstverwaltung im Code-Ordner und ging dabei verloren; `update.sh` räumt solche Reste auf und stellt auf den neuen Ort `/data/truma-lc/service` um.
+
+## Mehrere Bluetooth-Adapter: hci-Nummern sind nicht stabil
 
 Der Kernel vergibt `hci0`, `hci1` … in der Reihenfolge, in der sich die Controller beim
 Booten anmelden. USB-Dongle und Onboard-Chip liefern sich dabei einen Wettlauf, deshalb kann der Dongle `hci0` werden
