@@ -154,3 +154,34 @@ def test_switch_pane_feedback_generic_inputs():
     clk.t = 600
     pub.refresh_status()
     assert sv["/GenericInput/age/Value"] == 10
+
+
+def test_kg_and_temperature_exposed():
+    instances = []
+
+    class Svc(FakeService):
+        def __init__(self, name, path):
+            super().__init__(name, path)
+            instances.append(self)
+
+    pub = TankPublisher("links", 40, "Gas links", 11.0, 0.51, service_factory=Svc, clock=Clock())
+    tank, temp = instances
+    assert temp.name == "com.victronenergy.temperature.truma_lc_links" and temp["/TemperatureType"] == 2
+    assert tank["/GenericInput/gas/Settings/Unit"] == "kg"
+    assert tank["/GenericInput/temp/Settings/Unit"] == "/Temperature"
+    pub.publish(parse_plaintext(bytes([20, 22, 0, 38, 0xFE, 0, 0xC0])), "hci")
+    assert tank["/GenericInput/gas/Value"] == 2.2 and tank["/GenericInput/temp/Value"] == -2
+    assert temp["/Temperature"] == -2 and temp["/Connected"] == 1
+    assert round(tank["/Remaining"] * 1000, 1) == 4.3 and round(tank["/Capacity"] * 1000, 1) == 21.6
+
+
+def test_temperature_service_can_be_disabled():
+    instances = []
+
+    class Svc(FakeService):
+        def __init__(self, name, path):
+            super().__init__(name, path)
+            instances.append(self)
+
+    TankPublisher("x", 40, "Gas", 11.0, service_factory=Svc, temperature_service=False)
+    assert len(instances) == 1

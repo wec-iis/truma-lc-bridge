@@ -54,6 +54,7 @@ class Service:
             pub = TankPublisher(
                 b.id, b.device_instance, b.name, b.bottle_kg, self.app.lpg_density_kg_l,
                 self.app.stale_after_s, self.app.vedbus_path, on_measure_now=sched.request_now,
+                temperature_service=self.app.temperature_service,
             )
             bottle = Bottle(b, sched, pub)
             self.bottles[b.address] = bottle

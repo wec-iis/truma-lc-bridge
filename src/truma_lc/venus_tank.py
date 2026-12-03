@@ -43,6 +43,7 @@ class TankPublisher:
         service_factory: Optional[Any] = None,
         clock=time.monotonic,
         on_measure_now: Optional[Any] = None,
+        temperature_service: bool = True,
     ) -> None:
         self.density = lpg_density_kg_l
         self.stale_after_s = stale_after_s
@@ -111,11 +112,16 @@ class TankPublisher:
 
         # Rückmeldung im Schaltbereich über die Generic-Input-API (reine Anzeige):
         # Der Taster selbst zeigt seinen Status in der GUI nicht an (Feld 2026-12-03).
-        for gid, name, gtype, unit in (("age", "Letzte Messung vor", 1, "min"),
+        # Zusätzlich kg und Temperatur: Venus-Tanks kennen nur Volumen (Feld 2026-12-03: "4/22 l"
+        # wirkt verwirrend, die LevelControl liefert kg). "/Temperature" = GX-weite Temperatur-
+        # einheit (Unit-Schlüsselwort laut venus Wiki "dbus", Switchable-Output-/Generic-Input-API).
+        for gid, name, gtype, unit in (("gas", "Gasmenge", 1, "kg"),
+                                       ("temp", "Flaschentemperatur", 1, "/Temperature"),
+                                       ("age", "Letzte Messung vor", 1, "min"),
                                        ("pending", "Messung angefordert", 0, None)):
             gi = f"/GenericInput/{gid}"
             s.add_path(f"{gi}/Name", name)
-            s.add_path(f"{gi}/Value", None if gid == "age" else 0)
+            s.add_path(f"{gi}/Value", 0 if gid == "pending" else None)
             s.add_path(f"{gi}/Status", 0)
             s.add_path(f"{gi}/Settings/Type", gtype, writeable=True)
             s.add_path(f"{gi}/Settings/ValidTypes", 1 << gtype)
@@ -126,6 +132,27 @@ class TankPublisher:
                 s.add_path(f"{gi}/Settings/Unit", unit)
         if hasattr(s, "register"):
             s.register()
+
+        # Eigener Temperatur-Dienst (wie Ruuvi): erscheint in Geräteliste/Übersicht der GUI.
+        # Pfade laut venus Wiki "dbus", Abschnitt Temperatures; TemperatureType 2 = generic.
+        self.temp_service = None
+        if temperature_service:
+            t = self.temp_service = (service_factory or self._venus_service)(
+                f"com.victronenergy.temperature.truma_lc_{service_suffix}", vedbus_path
+            )
+            t.add_path("/Mgmt/ProcessName", "truma-lc-bridge")
+            t.add_path("/Mgmt/ProcessVersion", _version())
+            t.add_path("/Mgmt/Connection", "Bluetooth LE (Truma LevelControl)")
+            t.add_path("/DeviceInstance", int(device_instance))
+            t.add_path("/ProductId", 0xFFFF)
+            t.add_path("/ProductName", "Truma LevelControl")
+            t.add_path("/CustomName", name, writeable=True)
+            t.add_path("/Connected", 0)
+            t.add_path("/Temperature", None)
+            t.add_path("/TemperatureType", 2, writeable=True)
+            t.add_path("/Status", 0)
+            if hasattr(t, "register"):
+                t.register()
 
     @staticmethod
     def _venus_service(name: str, vedbus_path: str):
@@ -146,6 +173,10 @@ class TankPublisher:
         s["/Remaining"] = round(kg_to_m3(r.kg, self.density), 5)
         s["/Temperature"] = r.temperature_c
         s["/Truma/RemainingKg"] = round(r.kg, 2)
+        s["/GenericInput/gas/Value"] = round(r.kg, 1)
+        s["/GenericInput/temp/Value"] = r.temperature_c
+        if self.temp_service is not None:
+            self.temp_service["/Temperature"] = r.temperature_c
         s["/Truma/BatteryPercent"] = r.battery
         s["/Truma/Quality"] = r.quality
         s["/Truma/Rssi"] = rssi
@@ -161,6 +192,8 @@ class TankPublisher:
         if self._last_update is None:
             s["/Connected"] = 0
             s["/Status"] = STATUS_DISCONNECTED
+            if self.temp_service is not None:
+                self.temp_service["/Connected"] = 0
             return
         age = self.clock() - self._last_update
         s["/Truma/AgeSeconds"] = int(age)
@@ -168,6 +201,8 @@ class TankPublisher:
         fresh = age <= self.stale_after_s
         s["/Connected"] = 1 if fresh else 0
         s["/Status"] = STATUS_OK if fresh else STATUS_DISCONNECTED
+        if self.temp_service is not None:
+            self.temp_service["/Connected"] = 1 if fresh else 0
 
 
 def _version() -> str:

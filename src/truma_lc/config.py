@@ -47,6 +47,7 @@ class AppConfig:
     state_path: str = "/data/truma-lc/state.json"
     lpg_density_kg_l: float = 0.51
     stale_after_s: float = 5400.0
+    temperature_service: bool = True
     vedbus_path: str = "/opt/victronenergy/dbus-systemcalc-py/ext/velib_python"
     radio: RadioConfig = field(default_factory=RadioConfig)
     etiquette: EtiquetteConfig = field(default_factory=EtiquetteConfig)
@@ -63,6 +64,7 @@ def load(path: str) -> AppConfig:
         cfg.state_path = g.get("state_path", cfg.state_path)
         cfg.lpg_density_kg_l = g.getfloat("lpg_density_kg_l", cfg.lpg_density_kg_l)
         cfg.stale_after_s = g.getfloat("stale_after_s", cfg.stale_after_s)
+        cfg.temperature_service = g.getboolean("temperature_service", cfg.temperature_service)
         cfg.vedbus_path = g.get("vedbus_path", cfg.vedbus_path)
 
     if cp.has_section("radio"):

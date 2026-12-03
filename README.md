@@ -133,6 +133,14 @@ python3 /data/truma-lc-bridge/tools/lc_probe.py who
 
 Die App oder ein iNet-X-Panel dürfen nicht gleichzeitig verbunden sein, denn der Sensor erlaubt nur eine Verbindung.
 
+## Anzeige in der GUI
+
+| Wo | Was |
+|----|-----|
+| Tank-Widget / Füllstände | Füllstand in % und Volumen „Rest/Kapazität“ in Litern Flüssiggas (Venus-Tanks kennen nur Volumen). Umrechnung mit `lpg_density_kg_l` (Annahme 0,51 kg/L → 11 kg ≈ 22 l) |
+| Schaltbereich, Karte „Gas“ | **Gasmenge in kg**, **Flaschentemperatur** (GX-weite Einheit), Letzte Messung vor … min, Messung angefordert, Taster „Gas messen“ |
+| Temperatur-Dienst | eigener Sensor „Gasflasche …“ wie ein Ruuvi (`temperature_service = yes`) |
+
 ## Zwei (oder mehr) Gasflaschen
 
 Je Flasche ein Abschnitt `[bottle:<id>]` in `/data/truma-lc/truma-lc.ini`; eine auskommentierte Vorlage `[bottle:rechts]` steht in `config/truma-lc.example.ini`. Jede Flasche wird ein eigener Venus-Tank mit eigenem Taster. Beide Sensoren laufen über denselben Dongle und werden nacheinander abgefragt. Doppelte MAC-Adressen oder Device-Instanzen weist die Konfigurationsprüfung zurück.

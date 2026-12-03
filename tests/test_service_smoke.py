@@ -69,7 +69,8 @@ def test_hci_to_tank(monkeypatch, tmp_path):
     app.bottles = [BottleConfig("links", fake.address, "Gas links", 11.0, 40)]
     svc = Service(app, transport_factory=lambda: fake)
     svc.start(run_loop=False)
-    tank = FakeVeDbusService.instances[-1]
+    tank = [x for x in FakeVeDbusService.instances if ".tank." in x.name][-1]
+    temp = [x for x in FakeVeDbusService.instances if ".temperature." in x.name][-1]
     assert tank.name == "com.victronenergy.tank.truma_lc_links" and tank["/Status"] == 1
 
     deadline = time.time() + 10
@@ -81,10 +82,11 @@ def test_hci_to_tank(monkeypatch, tmp_path):
 
     assert (tank["/Level"], tank["/Truma/RemainingKg"], tank["/Temperature"]) == (73, 8.1, -3)
     assert tank["/Status"] == 0 and tank["/Truma/Source"] == "hci" and tank["/Truma/Rssi"] == -67
+    assert temp["/Temperature"] == -3 and tank["/GenericInput/gas/Value"] == 8.1
     saved = json.loads((tmp_path / "state.json").read_text())["devices"][fake.address]
     assert saved["password"] == fake.password.hex() and saved["last_plain"].startswith("4951")
 
     # Neustart: gespeicherter Wert erscheint sofort wieder
     Service(app, transport_factory=lambda: FakeLevelControl(connectable=False)).start(run_loop=False)
-    restored = FakeVeDbusService.instances[-1]
+    restored = [x for x in FakeVeDbusService.instances if ".tank." in x.name][-1]
     assert restored["/Level"] == 73 and restored["/Status"] == 0
