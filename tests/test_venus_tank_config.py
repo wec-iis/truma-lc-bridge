@@ -167,6 +167,8 @@ def test_kg_and_temperature_exposed():
     pub = TankPublisher("links", 40, "Gas links", 11.0, 0.51, service_factory=Svc, clock=Clock())
     tank, temp = instances
     assert temp.name == "com.victronenergy.temperature.truma_lc_links" and temp["/TemperatureType"] == 2
+    assert temp["/CustomName"] == "Gas links"          # Feld-Fehler: hieß "Messung angefordert"
+    assert tank["/CustomName"] == "Gas links" and tank["/GenericInput/gas/Settings/Decimals"] == 1
     assert tank["/GenericInput/gas/Settings/Unit"] == "kg"
     assert tank["/GenericInput/temp/Settings/Unit"] == "/Temperature"
     pub.publish(parse_plaintext(bytes([20, 22, 0, 38, 0xFE, 0, 0xC0])), "hci")

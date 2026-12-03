@@ -115,12 +115,14 @@ class TankPublisher:
         # Zusätzlich kg und Temperatur: Venus-Tanks kennen nur Volumen (Feld 2026-12-03: "4/22 l"
         # wirkt verwirrend, die LevelControl liefert kg). "/Temperature" = GX-weite Temperatur-
         # einheit (Unit-Schlüsselwort laut venus Wiki "dbus", Switchable-Output-/Generic-Input-API).
-        for gid, name, gtype, unit in (("gas", "Gasmenge", 1, "kg"),
-                                       ("temp", "Flaschentemperatur", 1, "/Temperature"),
-                                       ("age", "Letzte Messung vor", 1, "min"),
-                                       ("pending", "Messung angefordert", 0, None)):
+        # Achtung: Schleifenvariable NICHT "name" nennen – "name" ist der Flaschenname und wird
+        # unten für den Temperatur-Dienst gebraucht (Feld 2026-12-03: Sensor hieß "Messung angefordert").
+        for gid, label, gtype, unit, decimals in (("gas", "Gasmenge", 1, "kg", 1),
+                                                  ("temp", "Flaschentemperatur", 1, "/Temperature", 0),
+                                                  ("age", "Letzte Messung vor", 1, "min", 0),
+                                                  ("pending", "Messung angefordert", 0, None, None)):
             gi = f"/GenericInput/{gid}"
-            s.add_path(f"{gi}/Name", name)
+            s.add_path(f"{gi}/Name", label)
             s.add_path(f"{gi}/Value", 0 if gid == "pending" else None)
             s.add_path(f"{gi}/Status", 0)
             s.add_path(f"{gi}/Settings/Type", gtype, writeable=True)
@@ -130,6 +132,8 @@ class TankPublisher:
             s.add_path(f"{gi}/Settings/ShowUIInput", 6, writeable=True)
             if unit:
                 s.add_path(f"{gi}/Settings/Unit", unit)
+            if decimals is not None:  # gui-v2 rundet sonst auf ganze Zahlen (Feld: "2 kg" statt 2,2)
+                s.add_path(f"{gi}/Settings/Decimals", decimals)
         if hasattr(s, "register"):
             s.register()
 
