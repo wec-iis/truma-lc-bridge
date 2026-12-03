@@ -90,3 +90,21 @@ Laut Vorbild steht bei konfiguriertem Flaschentyp dessen Bezeichnung statt der S
 - Bei jedem Zählerschritt ändern sich alle 8 Byte, und die XOR-Differenzen aufeinanderfolgender Nutzlasten sehen zufällig aus → vermutlich eine Verschlüsselung mit dem Zähler als Nonce.
 - **Nicht entschlüsselbar** mit: RC4 (Passwort, GATT-Schlüssel, „TRUMA“, MAC, Seriennummer, jeweils kombiniert mit dem Zähler in 5 Formen), fortlaufendem RC4-Strom mit zählerabhängigem Offset, AES-Keystream (Schlüssel aus Passwort/GATT-Schlüssel/MAC/Seriennummer, 3 Auffüllarten; Zählerblock in mehreren Positionen). Geprüft gegen die bekannten Klartext-Bytes 0–4, 6, 7.
 - *Vermutungen (unbelegt):* (a) Der Schlüssel stammt aus der Kopplung mit App bzw. iNet-X-Panel und nicht aus dem GATT-Passwort. (b) Der Zähler zählt die autonomen Messungen des Sensors (würde H4 stützen).
+
+### Dump aller Charakteristiken (2026-12-03, 16:22) – Auswertung
+
+| Charakteristik | Wert / Deutung | Sicherheit |
+|----------------|----------------|-----------|
+| 2A04 PPCP | bevorzugtes Intervall 100–200 ms, Latenz 0, Timeout 10 s | Standardfeld, belegt |
+| 2A23 System-ID | aus der MAC abgeleitet | Standardfeld, belegt |
+| 2A50 PnP-ID | Vendor-ID-Quelle 1 (Bluetooth SIG), **Vendor 0x000D = Texas Instruments**, Version 0x0110 | belegt; stützt die TI-Annahme (OAD-Dienst f000ffd1) |
+| 22bfa613 | `0000 c809795e`: Bytes 2–5 als LE-Unixzeit = **2020-03-23 19:11:04 UTC** | *Vermutung*: Herstell-/Kalibrierzeitpunkt; kein „letzte Messung“ |
+| 22bfa711 | `20bf0200` = 180000 (LE) | *Vermutung*: Konfigurationswert (z. B. 180 000 ms = 3 min); passt nicht zur beobachteten 5-min-Periode |
+| 22bfa611, 715 (16 B), 614, 615 (20 B), 612, 616, 61a | zufällig aussehende Werte | als RC4- und AES-Schlüssel gegen 9 Scan-Antworten geprüft: **kein Treffer** |
+| 22bfa710 | `0000 5600 0000 c200 be02 0200 0000 0300` | strukturiert, Bedeutung unbekannt |
+
+Einen Wert, der wie „Zeitpunkt der letzten Messung“ aussieht, gibt es in den lesbaren Charakteristiken nicht. Den Zeitpunkt in der App setzt vermutlich die App selbst beim Empfang (*Vermutung*).
+
+### Zähler der Scan-Antwort = 5-Minuten-Takt
+02.12. 23:30:54 Zählerstand `FC` → 03.12. 16:22:36 `C7`: 1012 min. Bei einem 8-Bit-Zähler mit Überlauf sind das 203 Schritte, also **4,99 min je Schritt**. Am 03.12. ohne Messauslösung lagen die Schritte 3–5 min auseinander (Abtastung nur minütlich). Am 02.12. kamen zusätzliche Schritte im Minutenabstand vor, zeitlich nahe an unseren ausgelösten Messungen.
+→ Der Sensor misst sehr wahrscheinlich **selbstständig etwa alle 5 Minuten** (stützt H4). Zusätzlich zählt vermutlich jede ausgelöste Messung mit.
