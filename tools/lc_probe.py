@@ -277,6 +277,12 @@ def cmd_who(args) -> None:
     except Exception as exc:  # noqa: BLE001
         print(f"dbus-ble-sensors (com.victronenergy.ble) nicht abfragbar: {exc}", file=sys.stderr)
 
+    vble_addr = None  # None = VenusOS_BLE nicht gefunden, "" = ohne adapter_address
+    if os.path.exists(args.vble_config):
+        import re
+
+        m = re.search(r'^\s*adapter_address\s*=\s*"([^"]*)"', open(args.vble_config).read(), re.M)
+        vble_addr = m.group(1).upper() if m else ""
     print(f"{'hci':<5} {'MAC':<17} {'Bus':<5} {'up':<5} {'BlueZ':<28} {'dbus-ble-sensors':<17} Rolle")
     for a in list_adapters():
         bz = bluez.get(a.address)
@@ -288,8 +294,11 @@ def cmd_who(args) -> None:
                 role.append("WARNUNG: noch in BlueZ sichtbar -> Dienst läuft nicht/hat ihn nicht übernommen")
         if a.bus == "UART":
             role.append("Onboard")
-        if a.index == 0:
-            role.append("<- VenusOS_BLE ohne adapter_address nutzt hci0")
+        if vble_addr is not None:
+            if vble_addr and a.address == vble_addr:
+                role.append("VenusOS_BLE (adapter_address)")
+            elif not vble_addr and a.index == 0:
+                role.append("VenusOS_BLE ohne adapter_address -> nutzt hci0")
         print(f"hci{a.index:<2} {a.address:<17} {a.bus:<5} {str(a.up):<5} {bz_txt:<28} "
               f"{ble_ifaces.get(a.address, '-'):<17} {'; '.join(role)}")
     try:
@@ -760,6 +769,7 @@ def main() -> None:
                     help="Obergrenze Verbindungsintervall beim Annehmen der Sensor-Wünsche (Default 30)")
     w = sub.add_parser("who")
     w.add_argument("--config", default="/data/truma-lc/truma-lc.ini")
+    w.add_argument("--vble-config", default="/data/victron-ble-dbus/config.toml")
     hs = sub.add_parser("hci-scan")
     hs.add_argument("--dongle", required=True, help="MAC des eigenen USB-Dongles")
     hs.add_argument("--seconds", type=int, default=600)
