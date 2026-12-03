@@ -191,13 +191,15 @@ def test_handle_cache_skips_discovery_and_survives_firmware_change():
     assert len(results) == 1 and "discovery" in w.last_timings
     first_rounds = fake.read_by_type_count
 
-    sched.request_now()
+    c.clock.t += 61
+    assert sched.request_now()
     w.run_once(c, max_seconds=30)
     assert len(results) == 2 and "discovery" not in w.last_timings
     assert fake.read_by_type_count == first_rounds  # keine neue Discovery
 
     fake.relocate_handles()
-    sched.request_now()
+    c.clock.t += 61
+    assert sched.request_now()
     w.run_once(c, max_seconds=30)
     assert not failures and len(results) == 3 and results[-1][1].percent == 73
     assert fake.read_by_type_count > first_rounds  # Cache verworfen, neu entdeckt

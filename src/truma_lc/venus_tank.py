@@ -73,9 +73,18 @@ class TankPublisher:
         s.add_path("/Truma/Source", None)
         s.add_path("/Truma/AgeSeconds", None)
 
+        def _request() -> bool:
+            accepted = (on_measure_now() is not False) if on_measure_now else False
+            if accepted:
+                s["/GenericInput/pending/Value"] = 1
+                s["/SwitchableOutput/measure/Status"] = 0x09
+            else:
+                log.info("Messanforderung ignoriert: letzte Messung liegt weniger als 60 s zurück")
+            return accepted
+
         def _measure_now(_path, value):
-            if value and on_measure_now:
-                on_measure_now()
+            if value:
+                _request()
             return True
 
         # 1 schreiben = Messung beim nächsten Advertisement auslösen (Budget gilt weiter)
@@ -87,9 +96,7 @@ class TankPublisher:
         # Status 0x09 ("On") signalisiert: Messung angefordert, noch nicht gelesen.
         def _button(_path, value):
             if value:
-                s["/SwitchableOutput/measure/Status"] = 0x09
-                if on_measure_now:
-                    on_measure_now()
+                _request()
             return True
 
         sw = "/SwitchableOutput/measure"
@@ -101,6 +108,22 @@ class TankPublisher:
         s.add_path(f"{sw}/Settings/CustomName", "", writeable=True)
         s.add_path(f"{sw}/Settings/Group", "Gas", writeable=True)
         s.add_path(f"{sw}/Settings/ShowUIControl", 1, writeable=True)
+
+        # Rückmeldung im Schaltbereich über die Generic-Input-API (reine Anzeige):
+        # Der Taster selbst zeigt seinen Status in der GUI nicht an (Feld 2026-12-03).
+        for gid, name, gtype, unit in (("age", "Letzte Messung vor", 1, "min"),
+                                       ("pending", "Messung angefordert", 0, None)):
+            gi = f"/GenericInput/{gid}"
+            s.add_path(f"{gi}/Name", name)
+            s.add_path(f"{gi}/Value", None if gid == "age" else 0)
+            s.add_path(f"{gi}/Status", 0)
+            s.add_path(f"{gi}/Settings/Type", gtype, writeable=True)
+            s.add_path(f"{gi}/Settings/ValidTypes", 1 << gtype)
+            s.add_path(f"{gi}/Settings/Group", "Gas", writeable=True)
+            s.add_path(f"{gi}/Settings/CustomName", "", writeable=True)
+            s.add_path(f"{gi}/Settings/ShowUIInput", 6, writeable=True)
+            if unit:
+                s.add_path(f"{gi}/Settings/Unit", unit)
         if hasattr(s, "register"):
             s.register()
 
@@ -129,6 +152,7 @@ class TankPublisher:
         s["/Truma/Source"] = source
         if source != "gespeichert":
             s["/SwitchableOutput/measure/Status"] = 0x00  # angeforderte Messung erledigt
+            s["/GenericInput/pending/Value"] = 0
         self._last_update = self.clock() - age_s
         self.refresh_status()
 
@@ -140,6 +164,7 @@ class TankPublisher:
             return
         age = self.clock() - self._last_update
         s["/Truma/AgeSeconds"] = int(age)
+        s["/GenericInput/age/Value"] = int(age // 60)
         fresh = age <= self.stale_after_s
         s["/Connected"] = 1 if fresh else 0
         s["/Status"] = STATUS_OK if fresh else STATUS_DISCONNECTED

@@ -136,11 +136,11 @@ Bei langen Abfrageintervallen lässt sich jederzeit eine **neue Ultraschallmessu
 
 | Weg | Wie |
 |-----|-----|
-| Venus-GUI | Taster **„Gas messen“** im Schaltbereich (Gruppe „Gas“). Umgesetzt über die offizielle Switchable-Output-API, Typ *momentary* ([venus Wiki „dbus“, Abschnitt switch](https://github.com/victronenergy/venus/wiki/dbus#switch)). Während die Messung aussteht, zeigt der Taster „On“. *Erscheint nur in Venus-Versionen mit Schaltbereich; noch nicht auf deinem Gerät geprüft (H15).* |
+| Venus-GUI | Taster **„Gas messen“** im Schaltbereich (Karte „Gas“), umgesetzt über die offizielle Switchable-Output-API, Typ *momentary* ([venus Wiki „dbus“, Abschnitt switch](https://github.com/victronenergy/venus/wiki/dbus#switch)). Die Rückmeldung zeigen zwei Anzeigen in derselben Karte (Generic-Input-API): **„Messung angefordert“** (1 = ausstehend) und **„Letzte Messung vor … min“** (springt nach erfolgreicher Messung auf 0). Im Feld bestätigt (2026-12-03, gui-v2, Venus OS v3.85). |
 | Kommandozeile | `dbus -y com.victronenergy.tank.truma_lc_<id> /Truma/MeasureNow SetValue 1` |
 | MQTT / Node-RED / Home Assistant | Schreiben auf `W/<Portal-ID>/tank/<Device-Instance>/Truma/MeasureNow` mit `{"value": 1}` (Topic-Schema von dbus-flashmq, wie in [dbus-mqtt-devices](https://github.com/freakent/dbus-mqtt-devices) beschrieben) |
 
-Das Stundenbudget gilt auch für Messungen per Knopfdruck (Default 6 Verbindungen pro Stunde).
+Das Stundenbudget gilt auch für Messungen per Knopfdruck (Default 6 Verbindungen pro Stunde). Ein erneuter Druck innerhalb von 60 s nach einer Messung wird ignoriert, damit ein Doppeldruck keine zweite Ultraschallmessung auslöst. Manuelle Messungen verändern das automatische Abfrageintervall nicht.
 
 ## Tests
 ```bash

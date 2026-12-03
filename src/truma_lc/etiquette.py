@@ -56,9 +56,17 @@ class DeviceSchedule:
     def note_advertisement(self) -> None:
         self.last_adv = self.clock()
 
-    def request_now(self) -> None:
-        """Manuelle Messung anfordern (umgeht Intervall, nicht aber Budget)."""
+    def request_now(self, min_gap_s: float = 60.0) -> bool:
+        """Manuelle Messung anfordern (umgeht Intervall, nicht aber Budget).
+
+        Liefert False, wenn die letzte Messung jünger als min_gap_s ist: Ein Doppeldruck
+        soll keine zweite Ultraschallmessung auslösen (Feld 2026-12-03: 2 Messungen in 6 s)."""
+        if self.manual_request:
+            return True
+        if self.last_success is not None and self.clock() - self.last_success < min_gap_s:
+            return False
         self.manual_request = True
+        return True
 
     def _jittered(self, value: float) -> float:
         j = self.cfg.jitter
@@ -103,11 +111,14 @@ class DeviceSchedule:
     def note_success(self, changed: Optional[bool] = None) -> None:
         """changed=False (Füllstand unverändert) verlängert bei adaptive das Intervall."""
         now = self.clock()
+        manual = self.manual_request
         self.failures = 0
         self.last_success = now
         self.manual_request = False
         base = self.cfg.interval_s
-        if self.cfg.adaptive and changed is False and self.current_interval is not None:
+        if manual and self.current_interval is not None:
+            pass  # manuelle Messung ändert das automatische Intervall nicht
+        elif self.cfg.adaptive and changed is False and self.current_interval is not None:
             self.current_interval = min(self.cfg.interval_max_s, self.current_interval * 2)
         else:
             self.current_interval = base

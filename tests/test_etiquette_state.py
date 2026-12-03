@@ -38,8 +38,25 @@ def test_interval_after_success_and_manual_override():
     c.t += 5
     s.note_advertisement()
     assert s.should_connect()[0] is False
-    s.request_now()
+    assert s.request_now() is False          # < 60 s nach Messung: Doppeldruck ignorieren
+    assert s.should_connect()[0] is False
+    c.t += 60
+    s.note_advertisement()
+    assert s.request_now() is True
     assert s.should_connect()[0] is True
+
+
+def test_manual_measurement_does_not_change_adaptive_interval():
+    s, c = sched(interval_s=1800, interval_max_s=7200)
+    s.note_success(None)
+    s.note_success(False)
+    assert s.current_interval == 3600
+    c.t += 120
+    assert s.request_now()
+    s.note_success(False)                    # manuell, Wert unverändert
+    assert s.current_interval == 3600        # nicht verdoppelt
+    s.note_success(False)                    # wieder automatisch
+    assert s.current_interval == 7200
 
 
 def test_exponential_backoff_capped():

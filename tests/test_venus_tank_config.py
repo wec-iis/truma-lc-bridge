@@ -136,3 +136,21 @@ def test_config_rejects_duplicate_bottles(tmp_path, second):
     ini.write_text("[radio]\ntransport = bluez\n[bottle:a]\naddress=aa:bb:cc:dd:ee:ff\ndevice_instance=40\n" + second)
     with pytest.raises(ValueError):
         config.load(str(ini))
+
+
+def test_switch_pane_feedback_generic_inputs():
+    clk = Clock()
+    answers = [True, False]
+    pub = TankPublisher("x", 40, "Gas", 11.0, service_factory=CbService, clock=clk,
+                        on_measure_now=lambda: answers.pop(0))
+    sv = pub.service
+    assert sv["/GenericInput/age/Settings/Unit"] == "min" and sv["/GenericInput/pending/Value"] == 0
+    sv.write("/SwitchableOutput/measure/State", 1)        # angenommen
+    assert sv["/GenericInput/pending/Value"] == 1
+    pub.publish(parse_plaintext(bytes([64, 70, 0, 88, 12, 0, 0xC0])), "hci")
+    assert sv["/GenericInput/pending/Value"] == 0 and sv["/GenericInput/age/Value"] == 0
+    sv.write("/SwitchableOutput/measure/State", 1)        # abgelehnt (Doppeldruck)
+    assert sv["/GenericInput/pending/Value"] == 0
+    clk.t = 600
+    pub.refresh_status()
+    assert sv["/GenericInput/age/Value"] == 10
