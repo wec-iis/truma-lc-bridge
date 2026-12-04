@@ -137,6 +137,11 @@ sh /data/truma-lc-bridge/venus-os/backup.sh
 ```bash
 cd /data/victron-ble-dbus && patch -p1 < /data/truma-lc-bridge/contrib/venusos_ble/0002-soc-from-voltage.patch
 ```
+Wer die erste Version von Patch 2 (ohne Ladeerkennung) eingespielt hat, entfernt sie vorher mit:
+```bash
+cd /data/victron-ble-dbus && patch -R -p1 < /data/truma-lc-bridge/contrib/venusos_ble/alt/0002-soc-from-voltage-v1.patch
+```
+
 Danach in `/data/victron-ble-dbus/config.toml` im `[[devices]]`-Block des Sense `soc_from_voltage = "lead_acid_12v"` ergänzen und VenusOS_BLE mit `svc -k /service/victron-ble-dbus` neu starten.
 
 | Spannung (Ruhe) | SoC | Herkunft |
