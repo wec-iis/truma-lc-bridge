@@ -149,13 +149,29 @@ Danach in `/data/victron-ble-dbus/config.toml` im `[[devices]]`-Block des Sense 
 
 Zwischenwerte werden linear interpoliert.
 
+**Laden erkennen** (Ladegerät, Standby-Lader, Lichtmaschine): Die Kennlinie gilt nur in Ruhe. Darum wertet der Patch die Spannung zusätzlich so aus:
+
+| Zustand | Erkennung | Angezeigter SoC |
+|---------|-----------|-----------------|
+| Laden | Spannung ≥ `soc_charge_voltage` (Default 13,2 V) | letzter Ruhewert bleibt stehen. Nach `soc_full_after_charge_hours` (Default 24 h) ununterbrochenem Laden 100 % |
+| Abklingen | unter der Schwelle, aber kürzer als `soc_rest_hours` (Default 4 h) | letzter Wert bleibt stehen (Oberflächenladung) |
+| Ruhe | mindestens `soc_rest_hours` unter der Schwelle | Kennlinie |
+
+Die Defaults sind **Annahmen**:
+- **13,2 V** liegt über der Ruhespannung einer vollen Batterie und unter typischen Ladespannungen, zum Beispiel einem Standby-Lader mit 13,6 V.
+- **4 h** ist die Mindestruhezeit nach BU-903. Hersteller empfehlen 24 h.
+- **„Voll nach 24 h Dauerladen“** ist nicht belegt. Wie lange es dauert, hängt vom Ladestrom und vom Ausgangszustand ab.
+
+Weitere Hinweise:
+- Kommt der erste Wert nach einem Neustart unterhalb der Schwelle, wird sofort die Kennlinie verwendet. Kommt er während des Ladens, steht „--%“ da, bis eine Ruhephase oder die 24 h vorbei sind.
+- Ein Spannungseinbruch während der Fahrt (Smart-Lichtmaschine) zählt als Abklingen und wird nicht als Ruhe gewertet.
+
 **Grenzen:**
 - Die Werte stimmen nur bei **ruhender** Batterie. Laut BU-903 sind dafür mindestens 4 Stunden ohne Ladung und Last nötig, Hersteller empfehlen 24 Stunden.
-- Beim Laden (Lichtmaschine, Booster, Landstrom) liegt die Spannung über 12,65 V, die Anzeige steht dann auf 100 %.
-- Unter Last zeigt die Anzeige zu wenig.
+- Unter Last zeigt die Anzeige zu wenig. Ohne Strommessung lässt sich das nicht erkennen.
 - Die Kennlinie hat keine Temperaturkorrektur.
 - Sendet ein Gerät selbst einen SoC, hat dieser Vorrang.
-- Ohne die Option ändert sich nichts. Das originale VenusOS_BLE ignoriert die Zeile.
+- Ohne die Option ändert sich nichts. Das originale VenusOS_BLE ignoriert die Zeilen.
 
 Kontrolle nach **jedem** Reboot:
 ```bash
