@@ -126,6 +126,37 @@ Danach in `/data/victron-ble-dbus/config.toml` unter `[venus_dbus]` `adapter_add
 ```bash
 svc -k /service/victron-ble-dbus
 ```
+### Optional: Ladezustand der Starterbatterie (Smart Battery Sense)
+
+Der Smart Battery Sense sendet nur Spannung und Temperatur. VenusOS_BLE lässt `/Soc` deshalb leer, und die Kurzansicht zeigt „--%“.
+Patch 2 schätzt den SoC aus der Spannung (Kennlinie Ruhespannung → SoC, Blei-Säure/EFB 12 V):
+
+```bash
+sh /data/truma-lc-bridge/venus-os/backup.sh
+```
+```bash
+cd /data/victron-ble-dbus && patch -p1 < /data/truma-lc-bridge/contrib/venusos_ble/0002-soc-from-voltage.patch
+```
+Danach in `/data/victron-ble-dbus/config.toml` im `[[devices]]`-Block des Sense `soc_from_voltage = "lead_acid_12v"` ergänzen und VenusOS_BLE mit `svc -k /service/victron-ble-dbus` neu starten.
+
+| Spannung (Ruhe) | SoC | Herkunft |
+|-----------------|-----|----------|
+| ≥ 12,65 V | 100 % | BCI-Werte für Starterbatterien, [Battery University BU-903](https://batteryuniversity.com/article/how-to-measure-state-of-charge), Tabelle 3 |
+| 12,45 V | 75 % | ebd. |
+| 12,24 V | 50 % | ebd. |
+| 12,06 V | 25 % | ebd. |
+| ≤ 11,88 V | 0 % | **Annahme**: Gerade 25 → 50 % fortgesetzt |
+
+Zwischenwerte werden linear interpoliert.
+
+**Grenzen:**
+- Die Werte stimmen nur bei **ruhender** Batterie. Laut BU-903 sind dafür mindestens 4 Stunden ohne Ladung und Last nötig, Hersteller empfehlen 24 Stunden.
+- Beim Laden (Lichtmaschine, Booster, Landstrom) liegt die Spannung über 12,65 V, die Anzeige steht dann auf 100 %.
+- Unter Last zeigt die Anzeige zu wenig.
+- Die Kennlinie hat keine Temperaturkorrektur.
+- Sendet ein Gerät selbst einen SoC, hat dieser Vorrang.
+- Ohne die Option ändert sich nichts. Das originale VenusOS_BLE ignoriert die Zeile.
+
 Kontrolle nach **jedem** Reboot:
 ```bash
 python3 /data/truma-lc-bridge/tools/lc_probe.py who
