@@ -146,3 +146,15 @@ def test_manual_request_respects_failure_wait():
     c.t += 11
     s.note_advertisement()
     assert s.should_connect()[0]                       # manuell: Intervall weiter umgangen
+
+
+def test_due_at_set_on_success_not_moved_by_failure():
+    s, c = sched(interval_s=1800)
+    assert s.due_at is None
+    s.note_success()
+    assert s.due_at == s.next_allowed == c.t + 1800
+    due = s.due_at
+    c.t += 1800
+    s.note_failure()
+    s.note_soft_failure()
+    assert s.due_at == due
