@@ -25,6 +25,7 @@ for f in config.toml \
          src/victron_ble_mqtt_gateway/config.py \
          src/victron_ble_mqtt_gateway/__main__.py \
          src/victron_ble_mqtt_gateway/bluez_scanner.py \
+         src/victron_ble_mqtt_gateway/venus_dbus.py \
          examples/config.venus.example.toml; do
   save "$VBLE/$f" "victron-ble-dbus/$f"
 done

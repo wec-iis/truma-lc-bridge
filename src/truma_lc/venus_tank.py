@@ -44,9 +44,18 @@ class TankPublisher:
         clock=time.monotonic,
         on_measure_now: Optional[Any] = None,
         temperature_service: bool = True,
+        due_at: Optional[Any] = None,
+        stale_grace_s: float = 1800.0,
+        stale_fallback_s: float = 0.0,
     ) -> None:
         self.density = lpg_density_kg_l
+        # Veraltet erst, wenn die geplante Messung (due_at()) plus stale_grace_s ausbleibt.
+        # stale_after_s ist das Mindestalter; ohne bekannte Fälligkeit (z. B. Wert nach
+        # Neustart wiederhergestellt) gilt max(stale_after_s, stale_fallback_s).
         self.stale_after_s = stale_after_s
+        self.due_at = due_at
+        self.stale_grace_s = stale_grace_s
+        self.stale_fallback_s = stale_fallback_s
         self.clock = clock
         self._last_update: Optional[float] = None
         self.service = (service_factory or self._venus_service)(
@@ -191,6 +200,14 @@ class TankPublisher:
         self._last_update = self.clock() - age_s
         self.refresh_status()
 
+    def _is_fresh(self, age: float) -> bool:
+        if age <= self.stale_after_s:
+            return True
+        due = self.due_at() if self.due_at is not None else None
+        if due is not None and due >= self._last_update:
+            return self.clock() <= due + self.stale_grace_s
+        return age <= self.stale_fallback_s
+
     def refresh_status(self) -> None:
         s = self.service
         if self._last_update is None:
@@ -202,7 +219,7 @@ class TankPublisher:
         age = self.clock() - self._last_update
         s["/Truma/AgeSeconds"] = int(age)
         s["/GenericInput/age/Value"] = int(age // 60)
-        fresh = age <= self.stale_after_s
+        fresh = self._is_fresh(age)
         s["/Connected"] = 1 if fresh else 0
         s["/Status"] = STATUS_OK if fresh else STATUS_DISCONNECTED
         if self.temp_service is not None:

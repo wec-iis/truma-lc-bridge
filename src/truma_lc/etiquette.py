@@ -53,6 +53,9 @@ class DeviceSchedule:
     current_interval: Optional[float] = None
     retry_not_before: float = 0.0   # Wartezeit nach Fehlern – gilt auch für manuelle Anforderungen
     last_trigger: Optional[float] = None
+    # Fälligkeit der nächsten planmäßigen Messung, nur bei Erfolg gesetzt: Fehler-Backoff
+    # verschiebt sie bewusst nicht, damit eine ausbleibende Messung sichtbar wird.
+    due_at: Optional[float] = None
 
     def note_advertisement(self) -> None:
         self.last_adv = self.clock()
@@ -126,6 +129,7 @@ class DeviceSchedule:
         else:
             self.current_interval = base
         self.next_allowed = now + self._jittered(self.current_interval)
+        self.due_at = self.next_allowed
 
     def note_soft_failure(self, retry_s: float = 20.0) -> None:
         """Verbindungsaufbau scheiterte, bevor eine Sitzung lief (z. B. 0x3E): kaum Sensorlast,

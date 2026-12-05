@@ -1,0 +1,686 @@
+From d516fc2c82d907034ff018bdfc2e7fcb3515feef Mon Sep 17 00:00:00 2001
+From: truma-lc-bridge <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 14:15:22 +0000
+Subject: [PATCH 2/2] Estimate SoC from resting voltage for devices without SoC
+ (Battery Sense)
+
+The Smart Battery Sense only advertises voltage and temperature, so /Soc
+stays empty and the GUI shows "--%". With the new per-device option
+soc_from_voltage = "lead_acid_12v", /Soc is interpolated from the voltage
+(BCI starter battery values, Battery University BU-903, table 3). A SoC sent
+by the device itself always wins. Without the option nothing changes.
+
+Charging (charger, standby charger, alternator) is detected by voltage
+(soc_charge_voltage, default 13.2 V): the last resting value is held, and
+after soc_full_after_charge_hours (default 24) of continuous charging the
+battery counts as full. After charging, the curve is used again only after
+soc_rest_hours (default 4) below the threshold (surface charge).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ examples/config.venus.example.toml            |  12 ++
+ .../__pycache__/__init__.cpython-313.pyc      | Bin 0 -> 193 bytes
+ .../__pycache__/config.cpython-313.pyc        | Bin 0 -> 13031 bytes
+ .../__pycache__/topics.cpython-313.pyc        | Bin 0 -> 1460 bytes
+ .../__pycache__/venus_dbus.cpython-313.pyc    | Bin 0 -> 26199 bytes
+ src/victron_ble_mqtt_gateway/config.py        |  39 ++++++
+ src/victron_ble_mqtt_gateway/venus_dbus.py    | 116 +++++++++++++++++-
+ 7 files changed, 165 insertions(+), 2 deletions(-)
+ create mode 100644 src/victron_ble_mqtt_gateway/__pycache__/__init__.cpython-313.pyc
+ create mode 100644 src/victron_ble_mqtt_gateway/__pycache__/config.cpython-313.pyc
+ create mode 100644 src/victron_ble_mqtt_gateway/__pycache__/topics.cpython-313.pyc
+ create mode 100644 src/victron_ble_mqtt_gateway/__pycache__/venus_dbus.cpython-313.pyc
+
+diff --git a/examples/config.venus.example.toml b/examples/config.venus.example.toml
+index 4e88d11..a0ef290 100644
+--- a/examples/config.venus.example.toml
++++ b/examples/config.venus.example.toml
+@@ -38,6 +38,18 @@ name = "Smart Battery Sense"
+ address = "AA:BB:CC:DD:EE:02"
+ advertisement_key = "paste-your-32-char-advertisement-key-here"
+ device_type = "battery"
++# Optional: SoC aus der Ruhespannung schätzen (Sense sendet keinen SoC).
++# "lead_acid_12v" = Blei-Säure/EFB 12 V. Nur in Ruhe aussagekräftig.
++# soc_from_voltage = "lead_acid_12v"
++# Laden erkennen (Ladegerät/Standby-Lader/Lichtmaschine): ab dieser Spannung wird der
++# letzte Ruhewert gehalten, nach soc_full_after_charge_hours Dauerladen 100 %.
++# Nach dem Laden gilt die Kennlinie erst nach soc_rest_hours Ruhe.
++# soc_charge_voltage = 13.2
++# soc_rest_hours = 4
++# soc_full_after_charge_hours = 24
++# Temperaturausgleich der Ruhespannung (mV/K, ganze 12-V-Batterie, Bezug 25 °C).
++# 0 = aus. Literaturwerte widersprechen sich -> selbst ermitteln.
++# soc_temp_coeff_mv_per_k = 0
+ 
+ # SmartSolar / MPPT.
+ [[devices]]
+diff --git a/src/victron_ble_mqtt_gateway/__pycache__/__init__.cpython-313.pyc b/src/victron_ble_mqtt_gateway/__pycache__/__init__.cpython-313.pyc
+new file mode 100644
+index 0000000000000000000000000000000000000000..819d0d6edea5b04e126e15768f25de2c13bcec03
+GIT binary patch
+literal 193
+zcmey&%ge<81j|neWs3pn#~=<2FhUuhIe?6*48aUV4C#!TOjWD~dWL!iewvK8xZ~r?
+zQj3Z+^Yh~4S2BDCslVl>pOK%Ns$W{1TBM(wZDL?xs9%<vS6ZB39G{evs$X1`tY4Oy
+zTv7zo1LVi&7M7I6rze)AmM2!~$H!;pWtPOp>lIYq;;_lhPbtkwwJTx+8VhnuG03SO
+Rm>C%vZ}5pWau=}xxd7G7Gf4md
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/victron_ble_mqtt_gateway/__pycache__/config.cpython-313.pyc b/src/victron_ble_mqtt_gateway/__pycache__/config.cpython-313.pyc
+new file mode 100644
+index 0000000000000000000000000000000000000000..283fa51b20629c29840f2e11e5476455832d4974
+GIT binary patch
+literal 13031
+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
+RvX^<g*WAzQ-(gsQ{|iRYsM`Pl
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/victron_ble_mqtt_gateway/__pycache__/topics.cpython-313.pyc b/src/victron_ble_mqtt_gateway/__pycache__/topics.cpython-313.pyc
+new file mode 100644
+index 0000000000000000000000000000000000000000..0468e378850a15cde0d0280636d89a16f4994f13
+GIT binary patch
+literal 1460
+zcma)6&2Jk;6rcT!Kh|z&;}jJ~F{U3ZA+-@P6;e|KrBSJsK(nkA$ttUjJx;e-@0!`&
+z6o&)hmcpUt5b&Xg9x4$ejvOlSA8?AXgriZ)r6+DhK|<oho9(Vsq#k(E&ik16-n{v}
+zw{w`uq!7^ezZ_qe1%w_mB__}rafcUS-9Z}CxGK8F5w5^wzRD9GxKI_Yi9`gOtcj=4
+zEs;ptn3m8aCg0+SyvD1^KUgA_qiNG|T;KF9*YTD>7v6O`b&hRDBmswWxx-&U*g-m4
+zes(u<sziJ_sxVSR7VkNzCdT$<IhKxi5pJXLI;uoD{)fNttpD@s()dbLtpk<MbFW6n
+zHF$&oAMrF&rKL@!_K7*WS)P5{n7uJWIb)MIW~ki28&(~wB9%O!SZylV?rlscPcRj{
+zU=^^EHcUIf9y_5x-!I*CTeuW>n3P)UbLH|Ir48%^p6eN_HZFOjUV?l+aUG@`txtX5
+zSTlWm+w7Elw{6wE^X(2DuiMykjL=}TP2!U*WFLdi`v{gTw6DByw|b}g_2N*O?km#+
+z<>jp_2TJzt!dDC3ckW-_%?*^&k)_gmr56m8Gec#jugvUT9w_ClEBop3VLIQvx+mrj
+zAt$N>7$Zu66t=qz*V;j4<UmWF2W{Ne6X@y}2nCR%Jy#pGUl&HeOZo_Q6E322S!lE_
+zWzn0$hrk`V#zrh8U961;qY_mWx6I5#EWezLeUEr89m^{Vaa4SI0WDrf=szbYv3HF@
+z8&Yk2Bpr{XIWf)^SI~eub#WEyTKpWLmG^Y{95^q2iBKAbN#|jh_$9(Fpr)u~`MBkU
+z-J>bXvmDPiojRss1BQUgLAwFHr^lMM>HFA$R(EXIY`|psgbJ49Q>h6CpNgxlYpY{)
+zEcTGw1UIeEXfg`L5VVdvgk6g!pAHV_G|>!f+W^U9(^Gg#Bm*+Z#R~(#gZkNA6^dIQ
+z>`zX8*ZQXQt$Qc6EgVdozOM}?)a~T&=jXc3?n>`^uhU!apLp$|x}7*k=eqdb$HR27
+zpDykzxuKHpEBSlIu0EKW|4q4ckU80t9taP#AJ6<Wu{ZtJFms`wx$v;^^Zb7CT=(Wc
+znf^0_PM&>|MM`c@oFK=b3RMhmK_)?_GQoa8oKS&(4XH9Y1@?ck48R(|^m+lFsvG1b
+zFosT~z@#E909VQ|ngPUP!ys%Z342tj?04FhvqsoE6t*UW;s+F-9%4fi7h7&4u<<2w
+k7M$Q8K;Db6JP|mKdxVOQQSuR*{7V+OslT&HE*D1r3kg{&HUIzs
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/victron_ble_mqtt_gateway/__pycache__/venus_dbus.cpython-313.pyc b/src/victron_ble_mqtt_gateway/__pycache__/venus_dbus.cpython-313.pyc
+new file mode 100644
+index 0000000000000000000000000000000000000000..28a7d722b1e66d69460eccba849e3693558f4075
+GIT binary patch
+literal 26199
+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
+Wxae>hJP(?!hKe6ox(yX<8vZX?u2z@;
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/victron_ble_mqtt_gateway/config.py b/src/victron_ble_mqtt_gateway/config.py
+index cb27663..3271fde 100644
+--- a/src/victron_ble_mqtt_gateway/config.py
++++ b/src/victron_ble_mqtt_gateway/config.py
+@@ -67,6 +67,18 @@ class DeviceConfig:
+     address: str
+     advertisement_key: str
+     device_type: str = "battery"
++    # SoC aus der Ruhespannung schätzen, wenn das Gerät selbst keinen SoC sendet
++    # (z. B. Smart Battery Sense). Leer = aus. Werte: siehe venus_dbus.SOC_CURVES.
++    soc_from_voltage: str = ""
++    # Ab dieser Spannung gilt die Batterie als "wird geladen" (Ladegerät, Lichtmaschine)
++    soc_charge_voltage: float = 13.2
++    # So lange muss die Spannung nach dem Laden darunter liegen, bevor die Kennlinie gilt
++    soc_rest_hours: float = 4.0
++    # Nach so vielen Stunden ununterbrochenem Laden gilt die Batterie als voll (0 = nie)
++    soc_full_after_charge_hours: float = 24.0
++    # Temperaturausgleich der Ruhespannung in mV/K für die ganze 12-V-Batterie, Bezug 25 °C:
++    # U_25 = U - k * (T - 25). 0 = aus. Wert selbst ermitteln (Ruhespannung vs. Temperatur).
++    soc_temp_coeff_mv_per_k: float = 0.0
+ 
+     @property
+     def normalized_address(self) -> str:
+@@ -147,9 +159,36 @@ def _parse_device(raw: dict[str, Any]) -> DeviceConfig:
+         address=str(raw["address"]).strip(),
+         advertisement_key=key,
+         device_type=str(raw.get("device_type", "battery")).strip().lower(),
++        soc_from_voltage=_parse_soc_curve(raw),
++        soc_charge_voltage=_parse_float(raw, "soc_charge_voltage", 13.2),
++        soc_rest_hours=_parse_float(raw, "soc_rest_hours", 4.0),
++        soc_full_after_charge_hours=_parse_float(raw, "soc_full_after_charge_hours", 24.0),
++        soc_temp_coeff_mv_per_k=_parse_float(raw, "soc_temp_coeff_mv_per_k", 0.0),
+     )
+ 
+ 
++def _parse_float(raw: dict[str, Any], key: str, default: float) -> float:
++    # Der eingebaute Mini-TOML-Parser liefert Kommazahlen als Text, tomllib als float.
++    value = raw.get(key, default)
++    try:
++        number = float(value)
++    except (TypeError, ValueError) as exc:
++        raise ValueError(f"{key} for {raw['id']} must be a number") from exc
++    if number < 0:
++        raise ValueError(f"{key} for {raw['id']} must not be negative")
++    return number
++
++
++def _parse_soc_curve(raw: dict[str, Any]) -> str:
++    from .venus_dbus import SOC_CURVES
++
++    curve = str(raw.get("soc_from_voltage", "")).strip().lower()
++    if curve and curve not in SOC_CURVES:
++        known = ", ".join(sorted(SOC_CURVES))
++        raise ValueError(f"soc_from_voltage for {raw['id']} must be one of: {known}")
++    return curve
++
++
+ def _parse_simple_toml(text: str) -> dict[str, Any]:
+     """Parse the small TOML subset used by this project.
+ 
+diff --git a/src/victron_ble_mqtt_gateway/venus_dbus.py b/src/victron_ble_mqtt_gateway/venus_dbus.py
+index a03dcee..47231fe 100644
+--- a/src/victron_ble_mqtt_gateway/venus_dbus.py
++++ b/src/victron_ble_mqtt_gateway/venus_dbus.py
+@@ -11,12 +11,122 @@ from .topics import clean_topic_part, flatten_payload
+ 
+ logger = logging.getLogger(__name__)
+ 
++# Ruhespannung -> SoC, Stützstellen (Volt, Prozent), aufsteigend.
++# "lead_acid_12v": BCI-Werte für Starterbatterien (Blei-Säure, 12 V) nach
++# Battery University BU-903 "How to Measure State-of-charge", Tabelle 3:
++# 12,65 V = 100 %, 12,45 V = 75 %, 12,24 V = 50 %, 12,06 V = 25 %.
++# 0 % bei 11,88 V ist eine ANNAHME (Gerade 25->50 % fortgesetzt), nicht aus der Quelle.
++# Gültig nur für eine ruhende Batterie (keine Ladung, keine Last, Stunden Ruhe).
++# Laden und Ruhezeit behandelt VoltageSocEstimator; unter Last zeigt die Kennlinie zu wenig.
++SOC_CURVES: dict[str, tuple[tuple[float, float], ...]] = {
++    "lead_acid_12v": (
++        (11.88, 0.0),
++        (12.06, 25.0),
++        (12.24, 50.0),
++        (12.45, 75.0),
++        (12.65, 100.0),
++    ),
++}
++
++
++def soc_from_voltage(voltage: float, curve: str) -> Optional[float]:
++    points = SOC_CURVES.get(curve)
++    if not points:
++        return None
++    if voltage <= points[0][0]:
++        return points[0][1]
++    if voltage >= points[-1][0]:
++        return points[-1][1]
++    for (v0, s0), (v1, s1) in zip(points, points[1:]):
++        if v0 <= voltage <= v1:
++            return s0 + (s1 - s0) * (voltage - v0) / (v1 - v0)
++    return None
++
++
++class VoltageSocEstimator:
++    """SoC aus der Spannung, mit Erkennung von Laden und Ruhezeit.
++
++    Laden:     Spannung >= charge_voltage (Ladegerät, Standby-Lader, Lichtmaschine).
++               Der letzte Ruhewert wird gehalten; nach full_after_charge_s
++               ununterbrochenem Laden gilt die Batterie als voll (100 %).
++    Abklingen: nach dem Laden unter charge_voltage, aber kürzer als rest_s.
++               Oberflächenladung hebt die Spannung noch an -> letzter Wert bleibt.
++    Ruhe:      mindestens rest_s unter charge_voltage -> Kennlinie.
++    Beim ersten Wert nach dem Start ist die Vorgeschichte unbekannt: liegt er unter
++    charge_voltage, wird sofort die Kennlinie verwendet (ANNAHME: Batterie ruht).
++    temp_coeff_v_per_k: optionaler Temperaturausgleich der Ruhespannung auf 25 °C
++    (nur für die Kennlinie, nicht für die Ladeerkennung); 0 = aus.
++    """
++
++    def __init__(
++        self,
++        curve: str,
++        charge_voltage: float = 13.2,
++        rest_s: float = 4 * 3600,
++        full_after_charge_s: float = 24 * 3600,
++        clock: Any = time.monotonic,
++        temp_coeff_v_per_k: float = 0.0,
++    ) -> None:
++        self.curve = curve
++        self.temp_coeff_v_per_k = temp_coeff_v_per_k
++        self.charge_voltage = charge_voltage
++        self.rest_s = rest_s
++        self.full_after_charge_s = full_after_charge_s
++        self.clock = clock
++        self.state = "start"
++        self.soc: Optional[float] = None
++        self._charge_since: Optional[float] = None
++        self._below_since: Optional[float] = None
++
++    def compensate(self, voltage: float, temperature: Optional[float]) -> float:
++        if not self.temp_coeff_v_per_k or temperature is None:
++            return voltage
++        return voltage - self.temp_coeff_v_per_k * (temperature - 25.0)
++
++    def update(self, voltage: float, temperature: Optional[float] = None) -> Optional[float]:
++        now = self.clock()
++        if voltage >= self.charge_voltage:
++            self._below_since = None
++            if self._charge_since is None:
++                self._charge_since = now
++            if self.full_after_charge_s > 0 and now - self._charge_since >= self.full_after_charge_s:
++                self.soc = 100.0
++            self._set_state("charging")
++            return self.soc
++
++        self._charge_since = None
++        if self._below_since is None:
++            first = self.state == "start"
++            self._below_since = now - self.rest_s if first else now
++        if now - self._below_since >= self.rest_s:
++            self.soc = soc_from_voltage(self.compensate(voltage, temperature), self.curve)
++            self._set_state("rest")
++        else:
++            self._set_state("settling")
++        return self.soc
++
++    def _set_state(self, state: str) -> None:
++        if state != self.state:
++            logger.info("SoC estimate (%s): %s -> %s, soc=%s", self.curve, self.state, state, self.soc)
++            self.state = state
++
+ 
+ class VenusDbusBridge:
+     def __init__(self, config: AppConfig) -> None:
+         self.config = config
+         self.devices_by_address = {device.normalized_address: device for device in config.devices}
+         self.services_by_address: dict[str, Any] = {}
++        self.soc_estimators: dict[str, VoltageSocEstimator] = {
++            device.normalized_address: VoltageSocEstimator(
++                device.soc_from_voltage,
++                charge_voltage=device.soc_charge_voltage,
++                rest_s=device.soc_rest_hours * 3600,
++                full_after_charge_s=device.soc_full_after_charge_hours * 3600,
++                temp_coeff_v_per_k=getattr(device, "soc_temp_coeff_mv_per_k", 0.0) / 1000.0,
++            )
++            for device in config.devices
++            if getattr(device, "soc_from_voltage", "")
++        }
+         self.last_seen_by_address: dict[str, float] = {}
+         self.mainloop: Any = None
+         self.thread: Optional[threading.Thread] = None
+@@ -189,12 +299,12 @@ class VenusDbusBridge:
+         elif device_type == "charger":
+             self._update_ac_charger_service(service, flat)
+         else:
+-            self._update_battery_monitor_service(service, flat)
++            self._update_battery_monitor_service(service, flat, self.soc_estimators.get(address))
+ 
+         service["/Connected"] = 1
+         return False
+ 
+-    def _update_battery_monitor_service(self, service: Any, flat: dict[str, Any]) -> None:
++    def _update_battery_monitor_service(self, service: Any, flat: dict[str, Any], soc_estimator: Optional[VoltageSocEstimator] = None) -> None:
+         voltage = _first_number(flat, "voltage", "battery_voltage", "dc_0_voltage")
+         current = _first_number(flat, "current", "battery_current", "dc_0_current")
+         power = _first_number(flat, "power", "battery_power", "dc_0_power")
+@@ -203,6 +313,8 @@ class VenusDbusBridge:
+ 
+         if power is None and voltage is not None and current is not None:
+             power = voltage * current
++        if soc is None and soc_estimator is not None and voltage is not None:
++            soc = soc_estimator.update(voltage, temperature)
+ 
+         logger.info("Battery values voltage=%s current=%s power=%s soc=%s temperature=%s", voltage, current, power, soc, temperature)
+         if voltage is not None:
+-- 
+2.43.0
+

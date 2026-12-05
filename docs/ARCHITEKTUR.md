@@ -94,7 +94,7 @@ Laufzeit: Python-Standardbibliothek (inkl. `ctypes` für den User-Channel-`bind(
 - Dienst `com.victronenergy.tank.truma_lc_<id>` mit `FluidType=8`.
 - `Capacity`/`Remaining` in m³ über eine konfigurierbare Flüssigdichte (Default 0,51 kg/L = **Annahme**).
 - Zusatzpfade `/Truma/{RemainingKg,BatteryPercent,Quality,Rssi,Source,AgeSeconds,MeasureNow}`.
-- Der letzte Wert überlebt Neustarts; `/Status` wechselt nach `stale_after_s` auf Disconnected.
+- Der letzte Wert überlebt Neustarts; `/Status` wechselt auf Disconnected, wenn die geplante nächste Messung plus `stale_grace_s` (Standard 30 min) ausbleibt, frühestens nach `stale_after_s`. Ohne bekannte Fälligkeit (Wert nach Neustart wiederhergestellt) gilt das längste Intervall inkl. Jitter plus Reserve.
 
 ## ADR-006 – Lizenz
 GPL-3.0-or-later. Es wurde kein Code des Vorbilds übernommen, nur dokumentierte Protokollfakten; RC4 ist ein Standardalgorithmus. Die gleiche Lizenz wie das Vorbild vermeidet Abgrenzungsfragen. *(Keine Rechtsberatung.)*
