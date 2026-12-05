@@ -137,10 +137,17 @@ sh /data/truma-lc-bridge/venus-os/backup.sh
 ```bash
 cd /data/victron-ble-dbus && patch -p1 < /data/truma-lc-bridge/contrib/venusos_ble/0002-soc-from-voltage.patch
 ```
-Wer die erste Version von Patch 2 (ohne Ladeerkennung) eingespielt hat, entfernt sie vorher mit:
+Wer eine ältere Version von Patch 2 eingespielt hat, entfernt sie vorher. Erst mit `--dry-run` prüfen, welche passt:
+
+| Version | Inhalt | Entfernen mit |
+|---------|--------|---------------|
+| v1 | ohne Ladeerkennung | `alt/0002-soc-from-voltage-v1.patch` |
+| v2 | mit Ladeerkennung, ohne Temperaturausgleich | `alt/0002-soc-from-voltage-v2.patch` |
+
 ```bash
-cd /data/victron-ble-dbus && patch -R -p1 < /data/truma-lc-bridge/contrib/venusos_ble/alt/0002-soc-from-voltage-v1.patch
+cd /data/victron-ble-dbus && patch -R -p1 --dry-run < /data/truma-lc-bridge/contrib/venusos_ble/alt/0002-soc-from-voltage-v2.patch
 ```
+Läuft das ohne `FAILED` durch, dasselbe ohne `--dry-run` ausführen.
 
 Danach in `/data/victron-ble-dbus/config.toml` im `[[devices]]`-Block des Sense `soc_from_voltage = "lead_acid_12v"` ergänzen und VenusOS_BLE mit `svc -k /service/victron-ble-dbus` neu starten.
 
@@ -174,9 +181,21 @@ Weitere Hinweise:
 **Grenzen:**
 - Die Werte stimmen nur bei **ruhender** Batterie. Laut BU-903 sind dafür mindestens 4 Stunden ohne Ladung und Last nötig, Hersteller empfehlen 24 Stunden.
 - Unter Last zeigt die Anzeige zu wenig. Ohne Strommessung lässt sich das nicht erkennen.
-- Die Kennlinie hat keine Temperaturkorrektur.
+- Die Kennlinie gilt für etwa 25 °C (**Annahme**: BU-903 nennt keine Temperatur). Ein Temperaturausgleich ist optional, siehe unten.
 - Sendet ein Gerät selbst einen SoC, hat dieser Vorrang.
 - Ohne die Option ändert sich nichts. Das originale VenusOS_BLE ignoriert die Zeilen.
+
+**Temperaturausgleich (optional, Default aus):** Mit `soc_temp_coeff_mv_per_k = k` wird die Ruhespannung vor der Kennlinie auf 25 °C umgerechnet: U₂₅ = U − k · (T − 25 °C). T ist die Temperatur des Battery Sense, k gilt für die ganze 12-V-Batterie in mV/K. Die Ladeerkennung bleibt unberührt.
+
+Einen belastbaren Wert für k habe ich nicht gefunden. Die Quellen widersprechen sich sogar im Vorzeichen:
+
+| Quelle | Angabe |
+|--------|--------|
+| [Microtex](https://microtexindia.com/lead-acid-battery-operating-temperature/) | Ruhespannung sinkt mit steigender Temperatur um 2,5–3 mV/K pro Zelle |
+| [Globalcalcs](https://globalcalcs.com/en/science/battery-state-of-charge/) | ±2,8 mV/K pro Zelle, Vorzeichen unklar |
+| [Battery University BU-403](https://www.batteryuniversity.com/article/bu-403-charging-lead-acid/) | −3 mV/K pro Zelle, gilt aber für die **Ladespannung** |
+
+Darum k selbst ermitteln: Nach einer Volladung die Ruhespannung und die Temperatur über mehrere Tage im VRM beobachten. k ist die Spannungsänderung pro Kelvin; steigt die Spannung bei Wärme, ist k positiv. Beispiel: Fällt die Spannung von 15 °C auf 5 °C um 0,02 V, ist k = 2 mV/K.
 
 Kontrolle nach **jedem** Reboot:
 ```bash
