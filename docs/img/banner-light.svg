@@ -21,8 +21,8 @@
       <stop offset="1" stop-color="#aab3be"/>
     </linearGradient>
     <linearGradient id="window" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffcf7a"/>
-      <stop offset="1" stop-color="#d9822b"/>
+      <stop offset="0" stop-color="#3b4654"/>
+      <stop offset="1" stop-color="#151b23"/>
     </linearGradient>
     <linearGradient id="cab" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#3a4b63"/>
@@ -116,101 +116,69 @@
     <path d="M1024 505 L200 768 M1024 505 L600 768 M1024 505 L1024 768 M1024 505 L1450 768 M1024 505 L1850 768"/>
   </g>
 
-  <!-- Kastenwagen-Camper (Ducato-artig) mit GFK-Hochdach, vorne über das Fahrerhaus gezogen -->
+  <!-- Kastenwagen-Camper (Ducato-artig) nach Originalfotos: GFK-Hochdach mit Nase über dem Fahrerhaus, Markise, Dekor -->
   <g transform="translate(1300 216) scale(0.9)" opacity="0.96" filter="url(#shadow)">
     <!-- Blechkarosserie -->
     <path d="M0 60 Q0 40 20 40 L640 40 L735 165 Q790 175 806 196 L816 216 L820 288 Q820 310 798 310 L781 310 A56 56 0 0 0 669 310 L226 310 A56 56 0 0 0 114 310 L22 310 Q0 310 0 288 Z" fill="url(#vanBody)"/>
-    <!-- GFK-Hochdach mit Nase über dem Fahrerhaus -->
-    <path d="M8 44 L8 6 Q10 -34 52 -36 L620 -36 Q676 -34 690 -10 Q696 8 680 24 Q664 38 646 44 L8 46 Z" fill="url(#vanBody)" stroke="#c3cad3" stroke-width="2"/>
-    <path d="M10 44 L660 44" stroke="#9aa3ae" stroke-width="3"/>
+    <!-- GFK-Hochdach: flach, vorne als Nase weit über die Frontscheibe gezogen -->
+    <path d="M4 46 L4 -14 Q6 -32 30 -33 L520 -33 Q600 -33 660 -14 Q712 4 728 22 Q734 32 722 36 L688 40 Q664 44 648 48 L4 48 Z" fill="url(#vanBody)" stroke="#c3cad3" stroke-width="2"/>
+    <path d="M6 46 L650 46" stroke="#9aa3ae" stroke-width="2"/>
+    <!-- dunkle Zierflächen an der Nase, Streifen am Dach (grau, petrol) -->
+    <path d="M640 30 Q690 22 726 26 Q730 32 720 35 L686 39 Q664 42 646 44 Z" fill="#2c3540"/>
+    <path d="M300 -4 L560 10" stroke="#3c4450" stroke-width="3" stroke-linecap="round"/>
+    <path d="M330 4 L560 16 Q640 20 712 30" stroke="#1d7f95" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <!-- Seitenfenster im Hochdach -->
+    <rect x="520" y="-16" width="62" height="28" rx="8" fill="#2a2f37"/><rect x="524" y="-12" width="54" height="20" rx="6" fill="url(#window)"/>
+    <!-- Markise (Kassette) unter der Dachkante -->
+    <rect x="10" y="32" width="590" height="18" rx="9" fill="#33383f"/>
+    <rect x="590" y="30" width="16" height="22" rx="6" fill="#23272d"/>
     <!-- Frontscheibe (seitlich als schmaler Streifen) -->
-    <path d="M642 48 L654 48 L740 162 L730 164 Z" fill="url(#cab)"/>
-    <!-- Beifahrertür bis zur A-Säule, Fenster mit Dreieck -->
-    <path d="M575 48 L642 48 L732 164 L736 246 Q712 250 690 268 L670 300 L575 300 Z" fill="none" stroke="#7b8592" stroke-width="2.5"/>
-    <path d="M586 60 L636 60 L716 160 L586 160 Z" fill="url(#cab)"/>
-    <path d="M636 60 L650 60 L716 148 L700 150 Z" fill="#141c29" opacity="0.6"/>
-    <rect x="590" y="176" width="18" height="5" rx="2" fill="#4a525c"/>
-    <!-- Schiebetür (breiter), Griff rechts -->
-    <path d="M318 48 L566 48 L566 300 L318 300 Z" fill="none" stroke="#7b8592" stroke-width="2.5"/>
-    <rect x="344" y="62" width="196" height="88" rx="12" fill="#2a2f37"/><rect x="350" y="68" width="184" height="76" rx="9" fill="url(#window)"/>
-    <rect x="540" y="168" width="18" height="5" rx="2" fill="#4a525c"/>
-    <path d="M318 214 L566 214" stroke="#9aa3ae" stroke-width="1.5" opacity="0.6"/>
+    <path d="M648 50 L660 50 L740 162 L730 164 Z" fill="url(#cab)"/>
+    <!-- Beifahrertür bis zur A-Säule -->
+    <path d="M575 52 L646 52 L732 164 L736 246 Q712 250 690 268 L670 300 L575 300 Z" fill="none" stroke="#7b8592" stroke-width="2.5"/>
+    <path d="M586 64 L638 64 L716 160 L586 160 Z" fill="url(#cab)"/>
+    <path d="M638 64 L652 64 L716 148 L700 150 Z" fill="#141c29" opacity="0.6"/>
+    <rect x="590" y="176" width="18" height="6" rx="3" fill="#2a2f37"/>
+    <!-- Außenspiegel -->
+    <path d="M704 104 L726 100 Q734 100 734 110 L734 156 Q734 164 726 164 L710 164 Q702 164 702 156 Z" fill="#1a1f26"/>
+    <path d="M702 150 L690 156" stroke="#1a1f26" stroke-width="6"/>
+    <!-- Schiebetür, Fenster vorne in der Tür, Griff rechts -->
+    <path d="M318 52 L566 52 L566 300 L318 300 Z" fill="none" stroke="#7b8592" stroke-width="2.5"/>
+    <rect x="410" y="74" width="134" height="80" rx="12" fill="#2a2f37"/><rect x="416" y="80" width="122" height="68" rx="9" fill="url(#window)"/>
+    <rect x="546" y="170" width="10" height="24" rx="4" fill="#2a2f37"/>
+    <!-- Laufschiene der Schiebetür am Heck-Seitenteil -->
+    <rect x="150" y="172" width="168" height="7" rx="3" fill="#b9c1ca" stroke="#6b7480" stroke-width="1"/>
     <!-- ein Heckfenster -->
-    <rect x="70" y="62" width="160" height="82" rx="12" fill="#2a2f37"/><rect x="76" y="68" width="148" height="70" rx="9" fill="url(#window)"/>
-    <!-- Zierstreifen im Knaus-Stil (generisch, ohne Logo) -->
-    <path d="M0 205 C180 200 300 252 520 258 C640 262 730 256 818 250 L819 268 C710 276 600 280 480 276 C300 270 160 226 0 228 Z" fill="#3c4450"/>
-    <path d="M0 236 C170 232 300 274 500 282 C620 286 730 280 820 274 L820 282 C710 290 600 294 480 290 C300 284 170 246 0 246 Z" fill="#9aa3ae"/>
+    <rect x="60" y="66" width="140" height="78" rx="12" fill="#2a2f37"/><rect x="66" y="72" width="128" height="66" rx="9" fill="url(#window)"/>
+    <!-- Dekor im Knaus-Stil (generisch, ohne Logo): Doppellinie, geschwungene Klinge, Speer nach vorn -->
+    <path d="M230 94 L650 94" stroke="#3c4450" stroke-width="4"/>
+    <path d="M230 103 L640 103 L700 118" stroke="#6b7480" stroke-width="2" fill="none"/>
+    <path d="M226 110 C240 110 248 118 256 136 C270 170 286 194 314 202 C284 204 262 190 248 166 C236 146 232 126 220 114 Z" fill="#2e3b47"/>
+    <path d="M256 136 C270 170 286 194 314 202 C292 202 276 190 264 172 Z" fill="#1d7f95" opacity="0.8"/>
+    <path d="M396 210 C500 204 610 208 700 226 L692 232 C600 220 500 218 396 216 Z" fill="#2e3b47"/>
+    <path d="M440 200 C530 196 610 198 680 210 L676 213 C600 204 530 202 440 204 Z" fill="#6b7480"/>
+    <!-- schwarze Anbauteile: Schutzleiste, Radläufe, Heckstoßfänger, Trittstufe -->
+    <path d="M232 264 L666 264 L662 284 L232 284 Z" fill="#1a1f26"/>
+    <path d="M0 270 L108 270 L110 296 Q60 300 0 296 Z" fill="#1a1f26"/>
+    <path d="M106 312 A64 64 0 0 1 234 312" fill="none" stroke="#1a1f26" stroke-width="12"/>
+    <path d="M661 312 A64 64 0 0 1 789 312" fill="none" stroke="#1a1f26" stroke-width="12"/>
+    <rect x="400" y="300" width="150" height="8" rx="3" fill="#b9c1ca"/>
     <!-- Dach: Hauben, Solarmodul, Schnee -->
-    <rect x="110" y="-48" width="100" height="14" rx="5" fill="#8f99a6"/>
-    <rect x="420" y="-46" width="70" height="12" rx="4" fill="#8f99a6"/>
-    <rect x="240" y="-52" width="150" height="10" rx="2" fill="#173a6b" stroke="#5a7fb0" stroke-width="1.5"/>
-    <g stroke="#5a7fb0" stroke-width="1"><path d="M277 -52 V-42 M315 -52 V-42 M352 -52 V-42"/></g>
-    <rect x="250" y="-42" width="6" height="6" fill="#6b7480"/><rect x="374" y="-42" width="6" height="6" fill="#6b7480"/>
-    <path d="M30 -32 Q40 -40 70 -40 L105 -40 Q108 -34 102 -32 Z M500 -38 L615 -38 Q660 -37 676 -22 L660 -24 L502 -30 Z" fill="#ffffff" opacity="0.9"/>
+    <rect x="110" y="-45" width="100" height="14" rx="5" fill="#8f99a6"/>
+    <rect x="420" y="-43" width="70" height="12" rx="4" fill="#8f99a6"/>
+    <rect x="240" y="-49" width="150" height="10" rx="2" fill="#173a6b" stroke="#5a7fb0" stroke-width="1.5"/>
+    <g stroke="#5a7fb0" stroke-width="1"><path d="M277 -49 V-39 M315 -49 V-39 M352 -49 V-39"/></g>
+    <rect x="250" y="-39" width="6" height="6" fill="#6b7480"/><rect x="374" y="-39" width="6" height="6" fill="#6b7480"/>
+    <path d="M24 -30 Q36 -38 70 -38 L105 -38 Q108 -32 102 -30 Z M500 -36 L560 -36 Q630 -34 680 -14 L664 -16 Q610 -28 502 -28 Z" fill="#ffffff" opacity="0.9"/>
     <!-- Scheinwerfer, Grill, Stoßfänger -->
     <path d="M798 192 L814 210 L816 230 L798 222 Z" fill="#fff4d0"/>
     <path d="M816 212 L1000 180 L1000 270 L816 230 Z" fill="#fff4d0" opacity="0.07"/>
     <rect x="800" y="234" width="20" height="36" rx="4" fill="#2a2f37"/>
-    <rect x="752" y="276" width="70" height="24" rx="6" fill="#3a414b"/>
-    <!-- Räder -->
-    <circle cx="170" cy="310" r="50" fill="#0b0f15"/><circle cx="170" cy="310" r="25" fill="#9aa3ae"/><circle cx="170" cy="310" r="8" fill="#3a414b"/>
-    <circle cx="725" cy="310" r="50" fill="#0b0f15"/><circle cx="725" cy="310" r="25" fill="#9aa3ae"/><circle cx="725" cy="310" r="8" fill="#3a414b"/>
-    <ellipse cx="442" cy="352" rx="150" ry="20" fill="#ffb35c" opacity="0.15"/>
-  </g>
-
-  <!-- Leuchtende Datenleitungen: LevelControl → Pi → Venus OS -->
-  <g fill="none" stroke-linecap="round" filter="url(#glow)">
-    <path d="M1340 712 L1290 712 L1250 672 L1180 672" stroke="url(#lineOrange)" stroke-width="4"/>
-    <path d="M1600 690 L1520 742 L1280 742 L1240 702 L1170 702" stroke="url(#lineOrange)" stroke-width="3" opacity="0.8"/>
-    <path d="M800 600 L700 600 L660 560 L560 560" stroke="url(#lineBlue)" stroke-width="4"/>
-    <path d="M800 630 L690 630 L640 590 L560 590" stroke="url(#lineBlue)" stroke-width="3" opacity="0.7"/>
-  </g>
-
-  <!-- Bluetooth-Wellen vom Pi-Dongle zu den Flaschen -->
-  <g fill="none" stroke="#4fc3ff" stroke-width="4" stroke-linecap="round" filter="url(#glow)" opacity="0.9">
-    <path d="M1205 545 Q1225 520 1205 495"/>
-    <path d="M1228 562 Q1260 520 1228 478" opacity="0.75"/>
-    <path d="M1252 580 Q1296 520 1252 460" opacity="0.5"/>
-  </g>
-
-  <!-- Raspberry Pi 4 (generisch, ohne Logo) -->
-  <g transform="translate(800 520) skewX(-12)" filter="url(#shadow)">
-    <rect x="0" y="0" width="340" height="215" rx="14" fill="url(#pcb)" stroke="#0a3d20" stroke-width="2"/>
-    <!-- Befestigungslöcher -->
-    <g fill="#d9c27a"><circle cx="18" cy="18" r="8"/><circle cx="322" cy="18" r="8"/><circle cx="18" cy="197" r="8"/><circle cx="322" cy="197" r="8"/></g>
-    <g fill="#0b2a17"><circle cx="18" cy="18" r="4"/><circle cx="322" cy="18" r="4"/><circle cx="18" cy="197" r="4"/><circle cx="322" cy="197" r="4"/></g>
-    <!-- GPIO-Leiste -->
-    <rect x="40" y="10" width="230" height="26" rx="3" fill="#111"/>
-    <g fill="#d4b14a">
-      <rect x="47" y="14" width="6" height="6"/><rect x="58" y="14" width="6" height="6"/><rect x="69" y="14" width="6" height="6"/><rect x="80" y="14" width="6" height="6"/><rect x="91" y="14" width="6" height="6"/><rect x="102" y="14" width="6" height="6"/><rect x="113" y="14" width="6" height="6"/><rect x="124" y="14" width="6" height="6"/><rect x="135" y="14" width="6" height="6"/><rect x="146" y="14" width="6" height="6"/><rect x="157" y="14" width="6" height="6"/><rect x="168" y="14" width="6" height="6"/><rect x="179" y="14" width="6" height="6"/><rect x="190" y="14" width="6" height="6"/><rect x="201" y="14" width="6" height="6"/><rect x="212" y="14" width="6" height="6"/><rect x="223" y="14" width="6" height="6"/><rect x="234" y="14" width="6" height="6"/><rect x="245" y="14" width="6" height="6"/><rect x="256" y="14" width="6" height="6"/>
-      <rect x="47" y="25" width="6" height="6"/><rect x="58" y="25" width="6" height="6"/><rect x="69" y="25" width="6" height="6"/><rect x="80" y="25" width="6" height="6"/><rect x="91" y="25" width="6" height="6"/><rect x="102" y="25" width="6" height="6"/><rect x="113" y="25" width="6" height="6"/><rect x="124" y="25" width="6" height="6"/><rect x="135" y="25" width="6" height="6"/><rect x="146" y="25" width="6" height="6"/><rect x="157" y="25" width="6" height="6"/><rect x="168" y="25" width="6" height="6"/><rect x="179" y="25" width="6" height="6"/><rect x="190" y="25" width="6" height="6"/><rect x="201" y="25" width="6" height="6"/><rect x="212" y="25" width="6" height="6"/><rect x="223" y="25" width="6" height="6"/><rect x="234" y="25" width="6" height="6"/><rect x="245" y="25" width="6" height="6"/><rect x="256" y="25" width="6" height="6"/>
-    </g>
-    <!-- SoC mit Kühlkörper, RAM, Funkmodul -->
-    <rect x="95" y="70" width="70" height="70" rx="6" fill="url(#metal)"/>
-    <g stroke="#7d848c" stroke-width="2"><path d="M100 82 H160 M100 94 H160 M100 106 H160 M100 118 H160 M100 130 H160"/></g>
-    <rect x="185" y="78" width="50" height="40" rx="3" fill="#1b1b1b"/>
-    <rect x="40" y="70" width="40" height="34" rx="3" fill="url(#metal)"/>
-    <!-- USB- und Ethernet-Buchsen rechts -->
-    <rect x="270" y="52" width="85" height="44" rx="3" fill="url(#metal)"/>
-    <rect x="270" y="104" width="85" height="44" rx="3" fill="url(#metal)"/>
-    <rect x="270" y="156" width="85" height="48" rx="3" fill="url(#metal)"/>
-    <rect x="282" y="66" width="60" height="16" rx="2" fill="#1d4fd6"/>
-    <rect x="282" y="118" width="60" height="16" rx="2" fill="#1a1a1a"/>
-    <rect x="290" y="170" width="44" height="22" rx="2" fill="#2a2a2a"/>
-    <!-- USB-Bluetooth-Dongle im blauen Port -->
-    <rect x="355" y="64" width="46" height="20" rx="5" fill="#16191e" stroke="#3a4049" stroke-width="2"/>
-    <circle cx="392" cy="74" r="3.5" fill="#4fc3ff" filter="url(#glow)"/>
-    <!-- Micro-HDMI, USB-C unten -->
-    <rect x="70" y="195" width="34" height="18" rx="3" fill="url(#metal)"/>
-    <rect x="125" y="195" width="26" height="18" rx="3" fill="url(#metal)"/>
-    <rect x="165" y="195" width="26" height="18" rx="3" fill="url(#metal)"/>
-    <!-- Status-LEDs -->
-    <circle cx="30" cy="150" r="4" fill="#ff3b30" filter="url(#glow)"/>
-    <circle cx="30" cy="165" r="4" fill="#34ff7a" filter="url(#glow)"/>
-    <!-- Leiterbahnen -->
-    <g stroke="#2fb067" stroke-width="1.5" fill="none" opacity="0.7">
-      <path d="M165 105 H185 M130 140 V175 H240 M235 98 H270 M60 104 V150 H95"/>
-    </g>
+    <rect x="752" y="282" width="70" height="18" rx="6" fill="#9aa3ae"/>
+    <!-- Räder (Alufelgen anthrazit) -->
+    <circle cx="170" cy="310" r="50" fill="#0b0f15"/><circle cx="170" cy="310" r="27" fill="#4a525c"/><circle cx="170" cy="310" r="8" fill="#22272e"/>
+    <circle cx="725" cy="310" r="50" fill="#0b0f15"/><circle cx="725" cy="310" r="27" fill="#4a525c"/><circle cx="725" cy="310" r="8" fill="#22272e"/>
+    <ellipse cx="442" cy="352" rx="150" ry="20" fill="#ffb35c" opacity="0"/>
   </g>
 
   <!-- Gasflaschen mit Füllstandsmessgerät (Sensor am Flaschenboden) -->
@@ -222,9 +190,13 @@
     <g fill="none" stroke="#2a8fe0" filter="url(#glow)">
       <ellipse cx="1532" cy="682" rx="135" ry="24" stroke-width="2" opacity="0.6"/>
     </g>
-    <!-- Hintere Flasche -->
+    <!-- Hintere Flasche mit Füllstandsanzeige -->
     <g transform="translate(1440 340) scale(0.92)" filter="url(#dim)">
       <use href="#gasBottle"/>
+      <rect x="62" y="122" width="76" height="190" rx="14" fill="#06121f" opacity="0.7" stroke="#2a8fe0" stroke-width="3"/>
+      <rect x="66" y="140" width="68" height="168" rx="10" fill="url(#gasLevel)"/>
+      <g stroke="#bfe9ff" stroke-width="5" stroke-linecap="round" filter="url(#glow)"><path d="M80 210 H120 M80 238 H120 M80 266 H120 M80 292 H120"/></g>
+      <text x="100" y="184" text-anchor="middle" font-size="26" font-weight="700" fill="#ffffff" filter="url(#glow)">92 %</text>
       <circle cx="100" cy="352" r="6" fill="#4fc3ff" filter="url(#glow)"/>
     </g>
     <!-- Vordere Flasche mit Füllstandsanzeige -->

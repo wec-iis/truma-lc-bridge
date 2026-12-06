@@ -22,6 +22,11 @@ const swaps = [
   ['fill="#ffb35c">Truma LevelControl', 'fill="#d96f0a">Truma LevelControl'],
   ['<tspan fill="#9fd4ff">', '<tspan fill="#1f6fb2">'],
   ['fill="#a9bdd6">Gasfüllstand', 'fill="#3a5270">Gasfüllstand'],
+  // Fenster: tagsüber dunkel getönt statt warm beleuchtet
+  ['<stop offset="0" stop-color="#ffcf7a"/>', '<stop offset="0" stop-color="#3b4654"/>'],
+  ['<stop offset="1" stop-color="#d9822b"/>', '<stop offset="1" stop-color="#151b23"/>'],
+  // warmer Lichtschein unter dem Van nur nachts
+  ['fill="#ffb35c" opacity="0.15"', 'fill="#ffb35c" opacity="0"'],
   ['<circle cx="1830" cy="95" r="30" fill="#fff6dc"/>', '<circle cx="1830" cy="95" r="34" fill="#ffd34d"/>'],
 ];
 let light = dark;
