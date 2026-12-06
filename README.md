@@ -118,7 +118,7 @@ Statt die Reihenfolge zu erzwingen, wählt hier **jeder per MAC-Adresse**:
 | VenusOS_BLE | im Original fest `hci0` | Patch `contrib/venusos_ble/0001-adapter-by-mac.patch` einspielen, `adapter_address` = **MAC des Onboard-Chips** |
 | dbus-ble-sensors (Ruuvi) | nimmt **alle** Adapter, die es öffnen kann; die Liste in der GUI („Bluetooth-Sensoren“) zeigt genau diese | keiner (Fremdzugriffe auf den Dongle fängt truma-lc-bridge ab, ANALYSE B13) |
 
-Die Patches für VenusOS_BLE werden im Fork [wec-iis/VenusOS_BLE](https://github.com/wec-iis/VenusOS_BLE) gepflegt (Branches `adapter-by-mac` und `soc-from-voltage`) und als getrennte Pull Requests an [mk4001/VenusOS_BLE](https://github.com/mk4001/VenusOS_BLE) angeboten. Die Dateien unter `contrib/venusos_ble/` sind daraus erzeugt (nur `src/` und `examples/`). Übernimmt mk4001 sie, entfallen die Patches.
+Die Patches für VenusOS_BLE werden im Fork [wec-iis/VenusOS_BLE-wec](https://github.com/wec-iis/VenusOS_BLE-wec) gepflegt (Branches `adapter-by-mac` und `soc-from-voltage`) und als getrennte Pull Requests an [mk4001/VenusOS_BLE](https://github.com/mk4001/VenusOS_BLE) angeboten. Die Dateien unter `contrib/venusos_ble/` sind daraus erzeugt (nur `src/` und `examples/`). Übernimmt mk4001 sie, entfallen die Patches.
 
 Die früheren, deutsch kommentierten Fassungen liegen unter `contrib/venusos_ble/alt/` (`0001-adapter-by-mac-de.patch`, `0002-soc-from-voltage-v3-de.patch`). Sie sind funktional gleich; wer sie eingespielt hat, muss nichts tauschen. Zum Entfernen (`patch -R`) aber die eingespielte Fassung verwenden.
 
