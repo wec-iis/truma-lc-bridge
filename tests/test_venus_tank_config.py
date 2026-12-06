@@ -187,3 +187,47 @@ def test_temperature_service_can_be_disabled():
 
     TankPublisher("x", 40, "Gas", 11.0, service_factory=Svc, temperature_service=False)
     assert len(instances) == 1
+
+
+def test_staleness_follows_planned_measurement_plus_grace():
+    """Feld 2026-12: bei adaptivem Intervall (> 90 min) verschwand die Anzeige."""
+    clk = Clock()
+    clk.t = 0.0
+    due = {"t": None}
+    pub = TankPublisher("x", 40, "Gas", 11.0, stale_after_s=5400, service_factory=FakeService,
+                        clock=clk, due_at=lambda: due["t"], stale_grace_s=1800,
+                        stale_fallback_s=10800 * 1.2 + 1800)
+    s = pub.service
+    pub.publish(parse_plaintext(bytes([64, 70, 0, 88, 12, 0, 0xC0])), "hci")
+    due["t"] = 10800.0                     # nächste Messung in 3 h geplant
+    clk.t = 10800 + 1800                   # fällig + Reserve: noch gültig
+    pub.refresh_status()
+    assert s["/Status"] == 0 and s["/Connected"] == 1
+    clk.t = 10800 + 1801                   # Messung ausgeblieben
+    pub.refresh_status()
+    assert s["/Status"] == 1 and s["/Connected"] == 0 and s["/Level"] == 64
+
+
+def test_staleness_fallback_without_due_time_and_minimum():
+    clk = Clock()
+    clk.t = 0.0
+    pub = TankPublisher("x", 40, "Gas", 11.0, stale_after_s=5400, service_factory=FakeService,
+                        clock=clk, due_at=lambda: None, stale_fallback_s=14760)
+    s = pub.service
+    pub.publish(parse_plaintext(bytes([64, 70, 0, 88, 12, 0, 0xC0])), "local", age_s=600)
+    clk.t = 14760 - 600
+    pub.refresh_status()
+    assert s["/Status"] == 0
+    clk.t = 14761 - 600
+    pub.refresh_status()
+    assert s["/Status"] == 1
+    # Fälligkeit liegt vor dem Wert (alter Plan) -> zählt nicht, Rückfall greift
+    pub2 = TankPublisher("y", 41, "Gas", 11.0, stale_after_s=5400, service_factory=FakeService,
+                         clock=clk, due_at=lambda: 0.0, stale_fallback_s=0)
+    pub2.publish(parse_plaintext(bytes([64, 70, 0, 88, 12, 0, 0xC0])), "hci")
+    clk.t += 5400
+    pub2.refresh_status()
+    assert pub2.service["/Status"] == 0    # Mindestalter stale_after_s
+    clk.t += 1
+    pub2.refresh_status()
+    assert pub2.service["/Status"] == 1

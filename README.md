@@ -118,6 +118,10 @@ Statt die Reihenfolge zu erzwingen, wählt hier **jeder per MAC-Adresse**:
 | VenusOS_BLE | im Original fest `hci0` | Patch `contrib/venusos_ble/0001-adapter-by-mac.patch` einspielen, `adapter_address` = **MAC des Onboard-Chips** |
 | dbus-ble-sensors (Ruuvi) | nimmt **alle** Adapter, die es öffnen kann; die Liste in der GUI („Bluetooth-Sensoren“) zeigt genau diese | keiner (Fremdzugriffe auf den Dongle fängt truma-lc-bridge ab, ANALYSE B13) |
 
+Die Patches für VenusOS_BLE werden im Fork [wec-iis/VenusOS_BLE-wec](https://github.com/wec-iis/VenusOS_BLE-wec) gepflegt (Branches `adapter-by-mac` und `soc-from-voltage`) und als getrennte Pull Requests an [mk4001/VenusOS_BLE](https://github.com/mk4001/VenusOS_BLE) angeboten. Die Dateien unter `contrib/venusos_ble/` sind daraus erzeugt (nur `src/` und `examples/`). Übernimmt mk4001 sie, entfallen die Patches.
+
+Die früheren, deutsch kommentierten Fassungen liegen unter `contrib/venusos_ble/alt/` (`0001-adapter-by-mac-de.patch`, `0002-soc-from-voltage-v3-de.patch`). Sie sind funktional gleich; wer sie eingespielt hat, muss nichts tauschen. Zum Entfernen (`patch -R`) aber die eingespielte Fassung verwenden.
+
 Patch für VenusOS_BLE einspielen (Pfad laut dessen README):
 ```bash
 cd /data/victron-ble-dbus && patch -p1 < /data/truma-lc-bridge/contrib/venusos_ble/0001-adapter-by-mac.patch
@@ -126,6 +130,78 @@ Danach in `/data/victron-ble-dbus/config.toml` unter `[venus_dbus]` `adapter_add
 ```bash
 svc -k /service/victron-ble-dbus
 ```
+### Optional: Ladezustand der Starterbatterie (Smart Battery Sense)
+
+Der Smart Battery Sense sendet nur Spannung und Temperatur. VenusOS_BLE lässt `/Soc` deshalb leer, und die Kurzansicht zeigt „--%“.
+Patch 2 schätzt den SoC aus der Spannung (Kennlinie Ruhespannung → SoC, Blei-Säure/EFB 12 V):
+
+```bash
+sh /data/truma-lc-bridge/venus-os/backup.sh
+```
+```bash
+cd /data/victron-ble-dbus && patch -p1 < /data/truma-lc-bridge/contrib/venusos_ble/0002-soc-from-voltage.patch
+```
+Wer eine ältere Version von Patch 2 eingespielt hat, entfernt sie vorher. Erst mit `--dry-run` prüfen, welche passt:
+
+| Version | Inhalt | Entfernen mit |
+|---------|--------|---------------|
+| v1 | ohne Ladeerkennung | `alt/0002-soc-from-voltage-v1.patch` |
+| v2 | mit Ladeerkennung, ohne Temperaturausgleich | `alt/0002-soc-from-voltage-v2.patch` |
+| v3-de | wie heute, deutsch kommentiert (funktional gleich, muss nicht getauscht werden) | `alt/0002-soc-from-voltage-v3-de.patch` |
+
+```bash
+cd /data/victron-ble-dbus && patch -R -p1 --dry-run < /data/truma-lc-bridge/contrib/venusos_ble/alt/0002-soc-from-voltage-v2.patch
+```
+Läuft das ohne `FAILED` durch, dasselbe ohne `--dry-run` ausführen.
+
+Danach in `/data/victron-ble-dbus/config.toml` im `[[devices]]`-Block des Sense `soc_from_voltage = "lead_acid_12v"` ergänzen und VenusOS_BLE mit `svc -k /service/victron-ble-dbus` neu starten.
+
+| Spannung (Ruhe) | SoC | Herkunft |
+|-----------------|-----|----------|
+| ≥ 12,65 V | 100 % | BCI-Werte für Starterbatterien, [Battery University BU-903](https://batteryuniversity.com/article/how-to-measure-state-of-charge), Tabelle 3 |
+| 12,45 V | 75 % | ebd. |
+| 12,24 V | 50 % | ebd. |
+| 12,06 V | 25 % | ebd. |
+| ≤ 11,88 V | 0 % | **Annahme**: Gerade 25 → 50 % fortgesetzt |
+
+Zwischenwerte werden linear interpoliert.
+
+**Laden erkennen** (Ladegerät, Standby-Lader, Lichtmaschine): Die Kennlinie gilt nur in Ruhe. Darum wertet der Patch die Spannung zusätzlich so aus:
+
+| Zustand | Erkennung | Angezeigter SoC |
+|---------|-----------|-----------------|
+| Laden | Spannung ≥ `soc_charge_voltage` (Default 13,2 V) | letzter Ruhewert bleibt stehen. Nach `soc_full_after_charge_hours` (Default 24 h) ununterbrochenem Laden 100 % |
+| Abklingen | unter der Schwelle, aber kürzer als `soc_rest_hours` (Default 4 h) | letzter Wert bleibt stehen (Oberflächenladung) |
+| Ruhe | mindestens `soc_rest_hours` unter der Schwelle | Kennlinie |
+
+Die Defaults sind **Annahmen**:
+- **13,2 V** liegt über der Ruhespannung einer vollen Batterie und unter typischen Ladespannungen, zum Beispiel einem Standby-Lader mit 13,6 V.
+- **4 h** ist die Mindestruhezeit nach BU-903. Hersteller empfehlen 24 h.
+- **„Voll nach 24 h Dauerladen“** ist nicht belegt. Wie lange es dauert, hängt vom Ladestrom und vom Ausgangszustand ab.
+
+Weitere Hinweise:
+- Kommt der erste Wert nach einem Neustart unterhalb der Schwelle, wird sofort die Kennlinie verwendet. Kommt er während des Ladens, steht „--%“ da, bis eine Ruhephase oder die 24 h vorbei sind.
+- Ein Spannungseinbruch während der Fahrt (Smart-Lichtmaschine) zählt als Abklingen und wird nicht als Ruhe gewertet.
+
+**Grenzen:**
+- Die Werte stimmen nur bei **ruhender** Batterie. Laut BU-903 sind dafür mindestens 4 Stunden ohne Ladung und Last nötig, Hersteller empfehlen 24 Stunden.
+- Unter Last zeigt die Anzeige zu wenig. Ohne Strommessung lässt sich das nicht erkennen.
+- Die Kennlinie gilt für etwa 25 °C (**Annahme**: BU-903 nennt keine Temperatur). Ein Temperaturausgleich ist optional, siehe unten.
+- Sendet ein Gerät selbst einen SoC, hat dieser Vorrang.
+- Ohne die Option ändert sich nichts. Das originale VenusOS_BLE ignoriert die Zeilen.
+
+**Temperaturausgleich (optional, Default aus):** Mit `soc_temp_coeff_mv_per_k = k` wird die Ruhespannung vor der Kennlinie auf 25 °C umgerechnet: U₂₅ = U − k · (T − 25 °C). T ist die Temperatur des Battery Sense, k gilt für die ganze 12-V-Batterie in mV/K. Die Ladeerkennung bleibt unberührt.
+
+Einen belastbaren Wert für k habe ich nicht gefunden. Die Quellen widersprechen sich sogar im Vorzeichen:
+
+| Quelle | Angabe |
+|--------|--------|
+| [Microtex](https://microtexindia.com/lead-acid-battery-operating-temperature/) | Ruhespannung sinkt mit steigender Temperatur um 2,5–3 mV/K pro Zelle |
+| [Globalcalcs](https://globalcalcs.com/en/science/battery-state-of-charge/) | ±2,8 mV/K pro Zelle, Vorzeichen unklar |
+| [Battery University BU-403](https://www.batteryuniversity.com/article/bu-403-charging-lead-acid/) | −3 mV/K pro Zelle, gilt aber für die **Ladespannung** |
+
+Darum k selbst ermitteln: Nach einer Volladung die Ruhespannung und die Temperatur über mehrere Tage im VRM beobachten. k ist die Spannungsänderung pro Kelvin; steigt die Spannung bei Wärme, ist k positiv. Beispiel: Fällt die Spannung von 15 °C auf 5 °C um 0,02 V, ist k = 2 mV/K.
+
 Kontrolle nach **jedem** Reboot:
 ```bash
 python3 /data/truma-lc-bridge/tools/lc_probe.py who

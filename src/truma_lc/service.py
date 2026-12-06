@@ -55,6 +55,9 @@ class Service:
                 b.id, b.device_instance, b.name, b.bottle_kg, self.app.lpg_density_kg_l,
                 self.app.stale_after_s, self.app.vedbus_path, on_measure_now=sched.request_now,
                 temperature_service=self.app.temperature_service,
+                due_at=lambda sched=sched: sched.due_at,
+                stale_grace_s=self.app.stale_grace_s,
+                stale_fallback_s=self._max_interval_s() + self.app.stale_grace_s,
             )
             bottle = Bottle(b, sched, pub)
             self.bottles[b.address] = bottle
@@ -70,6 +73,12 @@ class Service:
                  len(self.bottles), self.app.radio.transport)
         if run_loop:
             GLib.MainLoop().run()
+
+    def _max_interval_s(self) -> float:
+        """Längster planmäßiger Messabstand inkl. Jitter (Rückfall ohne bekannte Fälligkeit)."""
+        e = self.app.etiquette
+        base = e.interval_max_s if e.adaptive else e.interval_s
+        return base * (1.0 + e.jitter)
 
     def _restore(self, bottle: Bottle) -> None:
         dev = self.state.device(bottle.cfg.address)
