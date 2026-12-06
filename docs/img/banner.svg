@@ -161,8 +161,8 @@
     <!-- ein Heckfenster -->
     <rect x="60" y="66" width="140" height="78" rx="12" fill="#2a2f37"/><rect x="66" y="72" width="128" height="66" rx="9" fill="url(#window)"/>
     <!-- Dekor im Knaus-Stil (generisch, ohne Logo): Doppellinie, geschwungene Klinge, Speer nach vorn -->
-    <path d="M230 94 L650 94" stroke="#3c4450" stroke-width="4"/>
-    <path d="M230 103 L640 103 L700 118" stroke="#6b7480" stroke-width="2" fill="none"/>
+    <path d="M230 60 L650 60" stroke="#3c4450" stroke-width="4"/>
+    <path d="M230 67 L640 67 L700 84" stroke="#6b7480" stroke-width="2" fill="none"/>
     <path d="M226 110 C240 110 248 118 256 136 C270 170 286 194 314 202 C284 204 262 190 248 166 C236 146 232 126 220 114 Z" fill="#2e3b47"/>
     <path d="M256 136 C270 170 286 194 314 202 C292 202 276 190 264 172 Z" fill="#1d7f95" opacity="0.8"/>
     <path d="M396 210 C500 204 610 208 700 226 L692 232 C600 220 500 218 396 216 Z" fill="#2e3b47"/>
@@ -189,6 +189,61 @@
     <circle cx="170" cy="310" r="50" fill="#0b0f15"/><circle cx="170" cy="310" r="27" fill="#4a525c"/><circle cx="170" cy="310" r="8" fill="#22272e"/>
     <circle cx="725" cy="310" r="50" fill="#0b0f15"/><circle cx="725" cy="310" r="27" fill="#4a525c"/><circle cx="725" cy="310" r="8" fill="#22272e"/>
     <ellipse cx="442" cy="352" rx="150" ry="20" fill="#ffb35c" opacity="0.15"/>
+  </g>
+
+  <!-- Leuchtende Datenleitungen: LevelControl → Pi → Venus OS -->
+  <g fill="none" stroke-linecap="round" filter="url(#glow)">
+    <path d="M1340 712 L1290 712 L1250 672 L1180 672" stroke="url(#lineOrange)" stroke-width="4"/>
+    <path d="M1600 690 L1520 742 L1280 742 L1240 702 L1170 702" stroke="url(#lineOrange)" stroke-width="3" opacity="0.8"/>
+    <path d="M800 600 L700 600 L660 560 L560 560" stroke="url(#lineBlue)" stroke-width="4"/>
+    <path d="M800 630 L690 630 L640 590 L560 590" stroke="url(#lineBlue)" stroke-width="3" opacity="0.7"/>
+  </g>
+
+  <!-- Bluetooth-Wellen vom Pi-Dongle zu den Flaschen -->
+  <g fill="none" stroke="#4fc3ff" stroke-width="4" stroke-linecap="round" filter="url(#glow)" opacity="0.9">
+    <path d="M1205 545 Q1225 520 1205 495"/>
+    <path d="M1228 562 Q1260 520 1228 478" opacity="0.75"/>
+    <path d="M1252 580 Q1296 520 1252 460" opacity="0.5"/>
+  </g>
+
+  <!-- Raspberry Pi 4 (generisch, ohne Logo) -->
+  <g transform="translate(800 520) skewX(-12)" filter="url(#shadow)">
+    <rect x="0" y="0" width="340" height="215" rx="14" fill="url(#pcb)" stroke="#0a3d20" stroke-width="2"/>
+    <!-- Befestigungslöcher -->
+    <g fill="#d9c27a"><circle cx="18" cy="18" r="8"/><circle cx="322" cy="18" r="8"/><circle cx="18" cy="197" r="8"/><circle cx="322" cy="197" r="8"/></g>
+    <g fill="#0b2a17"><circle cx="18" cy="18" r="4"/><circle cx="322" cy="18" r="4"/><circle cx="18" cy="197" r="4"/><circle cx="322" cy="197" r="4"/></g>
+    <!-- GPIO-Leiste -->
+    <rect x="40" y="10" width="230" height="26" rx="3" fill="#111"/>
+    <g fill="#d4b14a">
+      <rect x="47" y="14" width="6" height="6"/><rect x="58" y="14" width="6" height="6"/><rect x="69" y="14" width="6" height="6"/><rect x="80" y="14" width="6" height="6"/><rect x="91" y="14" width="6" height="6"/><rect x="102" y="14" width="6" height="6"/><rect x="113" y="14" width="6" height="6"/><rect x="124" y="14" width="6" height="6"/><rect x="135" y="14" width="6" height="6"/><rect x="146" y="14" width="6" height="6"/><rect x="157" y="14" width="6" height="6"/><rect x="168" y="14" width="6" height="6"/><rect x="179" y="14" width="6" height="6"/><rect x="190" y="14" width="6" height="6"/><rect x="201" y="14" width="6" height="6"/><rect x="212" y="14" width="6" height="6"/><rect x="223" y="14" width="6" height="6"/><rect x="234" y="14" width="6" height="6"/><rect x="245" y="14" width="6" height="6"/><rect x="256" y="14" width="6" height="6"/>
+      <rect x="47" y="25" width="6" height="6"/><rect x="58" y="25" width="6" height="6"/><rect x="69" y="25" width="6" height="6"/><rect x="80" y="25" width="6" height="6"/><rect x="91" y="25" width="6" height="6"/><rect x="102" y="25" width="6" height="6"/><rect x="113" y="25" width="6" height="6"/><rect x="124" y="25" width="6" height="6"/><rect x="135" y="25" width="6" height="6"/><rect x="146" y="25" width="6" height="6"/><rect x="157" y="25" width="6" height="6"/><rect x="168" y="25" width="6" height="6"/><rect x="179" y="25" width="6" height="6"/><rect x="190" y="25" width="6" height="6"/><rect x="201" y="25" width="6" height="6"/><rect x="212" y="25" width="6" height="6"/><rect x="223" y="25" width="6" height="6"/><rect x="234" y="25" width="6" height="6"/><rect x="245" y="25" width="6" height="6"/><rect x="256" y="25" width="6" height="6"/>
+    </g>
+    <!-- SoC mit Kühlkörper, RAM, Funkmodul -->
+    <rect x="95" y="70" width="70" height="70" rx="6" fill="url(#metal)"/>
+    <g stroke="#7d848c" stroke-width="2"><path d="M100 82 H160 M100 94 H160 M100 106 H160 M100 118 H160 M100 130 H160"/></g>
+    <rect x="185" y="78" width="50" height="40" rx="3" fill="#1b1b1b"/>
+    <rect x="40" y="70" width="40" height="34" rx="3" fill="url(#metal)"/>
+    <!-- USB- und Ethernet-Buchsen rechts -->
+    <rect x="270" y="52" width="85" height="44" rx="3" fill="url(#metal)"/>
+    <rect x="270" y="104" width="85" height="44" rx="3" fill="url(#metal)"/>
+    <rect x="270" y="156" width="85" height="48" rx="3" fill="url(#metal)"/>
+    <rect x="282" y="66" width="60" height="16" rx="2" fill="#1d4fd6"/>
+    <rect x="282" y="118" width="60" height="16" rx="2" fill="#1a1a1a"/>
+    <rect x="290" y="170" width="44" height="22" rx="2" fill="#2a2a2a"/>
+    <!-- USB-Bluetooth-Dongle im blauen Port -->
+    <rect x="355" y="64" width="46" height="20" rx="5" fill="#16191e" stroke="#3a4049" stroke-width="2"/>
+    <circle cx="392" cy="74" r="3.5" fill="#4fc3ff" filter="url(#glow)"/>
+    <!-- Micro-HDMI, USB-C unten -->
+    <rect x="70" y="195" width="34" height="18" rx="3" fill="url(#metal)"/>
+    <rect x="125" y="195" width="26" height="18" rx="3" fill="url(#metal)"/>
+    <rect x="165" y="195" width="26" height="18" rx="3" fill="url(#metal)"/>
+    <!-- Status-LEDs -->
+    <circle cx="30" cy="150" r="4" fill="#ff3b30" filter="url(#glow)"/>
+    <circle cx="30" cy="165" r="4" fill="#34ff7a" filter="url(#glow)"/>
+    <!-- Leiterbahnen -->
+    <g stroke="#2fb067" stroke-width="1.5" fill="none" opacity="0.7">
+      <path d="M165 105 H185 M130 140 V175 H240 M235 98 H270 M60 104 V150 H95"/>
+    </g>
   </g>
 
   <!-- Gasflaschen mit Füllstandsmessgerät (Sensor am Flaschenboden) -->
