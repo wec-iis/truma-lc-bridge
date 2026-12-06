@@ -118,6 +118,10 @@ Statt die Reihenfolge zu erzwingen, wählt hier **jeder per MAC-Adresse**:
 | VenusOS_BLE | im Original fest `hci0` | Patch `contrib/venusos_ble/0001-adapter-by-mac.patch` einspielen, `adapter_address` = **MAC des Onboard-Chips** |
 | dbus-ble-sensors (Ruuvi) | nimmt **alle** Adapter, die es öffnen kann; die Liste in der GUI („Bluetooth-Sensoren“) zeigt genau diese | keiner (Fremdzugriffe auf den Dongle fängt truma-lc-bridge ab, ANALYSE B13) |
 
+Die Patches für VenusOS_BLE werden im Fork [wec-iis/VenusOS_BLE](https://github.com/wec-iis/VenusOS_BLE) gepflegt (Branches `adapter-by-mac` und `soc-from-voltage`) und als getrennte Pull Requests an [mk4001/VenusOS_BLE](https://github.com/mk4001/VenusOS_BLE) angeboten. Die Dateien unter `contrib/venusos_ble/` sind daraus erzeugt (nur `src/` und `examples/`). Übernimmt mk4001 sie, entfallen die Patches.
+
+Die früheren, deutsch kommentierten Fassungen liegen unter `contrib/venusos_ble/alt/` (`0001-adapter-by-mac-de.patch`, `0002-soc-from-voltage-v3-de.patch`). Sie sind funktional gleich; wer sie eingespielt hat, muss nichts tauschen. Zum Entfernen (`patch -R`) aber die eingespielte Fassung verwenden.
+
 Patch für VenusOS_BLE einspielen (Pfad laut dessen README):
 ```bash
 cd /data/victron-ble-dbus && patch -p1 < /data/truma-lc-bridge/contrib/venusos_ble/0001-adapter-by-mac.patch
@@ -143,6 +147,7 @@ Wer eine ältere Version von Patch 2 eingespielt hat, entfernt sie vorher. Erst 
 |---------|--------|---------------|
 | v1 | ohne Ladeerkennung | `alt/0002-soc-from-voltage-v1.patch` |
 | v2 | mit Ladeerkennung, ohne Temperaturausgleich | `alt/0002-soc-from-voltage-v2.patch` |
+| v3-de | wie heute, deutsch kommentiert (funktional gleich, muss nicht getauscht werden) | `alt/0002-soc-from-voltage-v3-de.patch` |
 
 ```bash
 cd /data/victron-ble-dbus && patch -R -p1 --dry-run < /data/truma-lc-bridge/contrib/venusos_ble/alt/0002-soc-from-voltage-v2.patch

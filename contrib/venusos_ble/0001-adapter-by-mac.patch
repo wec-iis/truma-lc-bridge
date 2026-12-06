@@ -1,15 +1,19 @@
-From 27f18151b7b920e8d4904dbd31b8034025ade229 Mon Sep 17 00:00:00 2001
-From: truma-lc-bridge <noreply@anthropic.com>
-Date: Tue, 1 Dec 2026 16:05:20 +0000
+From 5e6c333093e15c74b7af057ecad00e480c310684 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 11:03:29 +0000
 Subject: [PATCH] Select Bluetooth adapter by MAC address instead of fixed hci0
 
-hciX indices are assigned by the kernel in registration order at boot
-(lowest free index), so a USB dongle can become hci0 before the onboard
-UART controller. With adapter_address set, the scanner resolves the BlueZ
-adapter path by MAC and waits for it to appear. Without it, behaviour is
-unchanged (/org/bluez/hci0).
+The Venus D-Bus scanner always used /org/bluez/hci0. With more than one
+adapter (e.g. onboard chip plus a USB dongle used exclusively by another
+service) the kernel assigns hciX in registration order at boot, so hci0
+may be the wrong adapter after a reboot.
+
+New optional [venus_dbus] settings:
+- adapter_address: MAC of the adapter to use; empty keeps hci0
+- adapter_wait_seconds: how long to wait for it to appear in BlueZ (120)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015tYxUxWr7S2CxWCnaC1gX5
 ---
  examples/config.venus.example.toml            |  3 ++
  src/victron_ble_mqtt_gateway/__main__.py      |  7 +++-
@@ -18,15 +22,15 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 55 insertions(+), 3 deletions(-)
 
 diff --git a/examples/config.venus.example.toml b/examples/config.venus.example.toml
-index 878a801..4e88d11 100644
+index 878a801..1236413 100644
 --- a/examples/config.venus.example.toml
 +++ b/examples/config.venus.example.toml
 @@ -11,6 +11,9 @@ service_prefix = "com.victronenergy"
  device_instance_start = 42
  product_id = 65535
  connected_timeout_seconds = 180
-+# Optional: Adapter per MAC wählen statt fest hci0 (empfohlen bei mehreren Adaptern,
-+# z. B. wenn ein zweiter USB-Dongle exklusiv von einem anderen Dienst genutzt wird).
++# Optional: select the Bluetooth adapter by MAC instead of the fixed hci0 (recommended
++# with several adapters, e.g. when a second USB dongle is used exclusively by another service).
 +# adapter_address = "B8:27:EB:00:00:00"
  
  # Battery monitor / SmartShunt / BMV-like monitor.
@@ -134,18 +138,18 @@ index e701f29..361dd11 100644
      address = props.get("Address")
      if address:
 diff --git a/src/victron_ble_mqtt_gateway/config.py b/src/victron_ble_mqtt_gateway/config.py
-index fcc99b2..cb27663 100644
+index fcc99b2..4599c0b 100644
 --- a/src/victron_ble_mqtt_gateway/config.py
 +++ b/src/victron_ble_mqtt_gateway/config.py
 @@ -43,6 +43,12 @@ class VenusDbusConfig:
      device_instance_start: int = 42
      product_id: int = 0xFFFF
      connected_timeout_seconds: int = 180
-+    # MAC des Bluetooth-Adapters, den der Scanner nutzen soll. Leer = /org/bluez/hci0
-+    # (bisheriges Verhalten). hciX-Nummern sind nicht stabil: Sie vergibt der Kernel
-+    # beim Booten in Registrierungsreihenfolge (USB-Dongle vs. Onboard-UART).
++    # MAC of the Bluetooth adapter the scanner should use. Empty = /org/bluez/hci0
++    # (previous behaviour). hciX numbers are not stable: the kernel assigns them at boot
++    # in registration order (USB dongle vs. onboard UART).
 +    adapter_address: str = ""
-+    # So lange auf den Adapter warten (z. B. Onboard-UART erscheint nach USB)
++    # How long to wait for the adapter to appear (e.g. onboard UART shows up after USB)
 +    adapter_wait_seconds: int = 120
  
  
