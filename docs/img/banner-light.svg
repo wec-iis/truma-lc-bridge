@@ -75,6 +75,7 @@
     <filter id="softglow" x="-50%" y="-50%" width="200%" height="200%">
       <feGaussianBlur stdDeviation="14"/>
     </filter>
+    <filter id="dim"><feComponentTransfer><feFuncR type="linear" slope="0.78"/><feFuncG type="linear" slope="0.8"/><feFuncB type="linear" slope="0.86"/></feComponentTransfer></filter>
     <filter id="shadow" x="-20%" y="-20%" width="140%" height="160%">
       <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000" flood-opacity="0.6"/>
     </filter>
@@ -115,47 +116,52 @@
     <path d="M1024 505 L200 768 M1024 505 L600 768 M1024 505 L1024 768 M1024 505 L1450 768 M1024 505 L1850 768"/>
   </g>
 
-  <!-- Kastenwagen-Camper im Hintergrund (Ducato-artig: kurze Haube, Hochdach, Schiebetür) -->
-  <g transform="translate(1296 214) scale(0.9)" opacity="0.95" filter="url(#shadow)">
-    <path d="M30 0 L600 0 Q640 2 658 26 L748 150 Q792 160 802 188 L806 288 Q806 310 784 310 L703 310 A58 58 0 0 0 587 310 L193 310 A58 58 0 0 0 77 310 L22 310 Q0 310 0 288 L0 30 Q0 0 30 0 Z" fill="url(#vanBody)"/>
-    <!-- Frontscheibe und Fahrerfenster -->
-    <path d="M618 18 Q648 22 660 40 L738 150 L640 150 Z" fill="url(#cab)"/>
-    <path d="M560 34 L606 34 L630 146 L560 146 Z" fill="url(#cab)"/>
-    <!-- Türfugen -->
-    <g fill="none" stroke="#7b8592" stroke-width="2.5">
-      <path d="M552 30 L552 300"/><path d="M640 150 L652 300"/>
-      <path d="M372 26 L540 26 L540 300 L372 300 Z"/>
-    </g>
-    <rect x="618" y="168" width="16" height="5" rx="2" fill="#4a525c"/>
-    <rect x="516" y="160" width="16" height="5" rx="2" fill="#4a525c"/>
-    <!-- Rahmenfenster, warm beleuchtet -->
-    <rect x="130" y="58" width="150" height="82" rx="12" fill="#2a2f37"/><rect x="136" y="64" width="138" height="70" rx="9" fill="url(#window)"/>
-    <rect x="392" y="52" width="130" height="86" rx="12" fill="#2a2f37"/><rect x="398" y="58" width="118" height="74" rx="9" fill="url(#window)"/>
-    <!-- Dekor -->
-    <path d="M0 205 C180 200 300 252 520 258 C640 262 720 256 803 250 L804 268 C700 276 600 280 480 276 C300 270 160 226 0 228 Z" fill="#3c4450"/>
-    <path d="M0 236 C170 232 300 274 500 282 C620 286 720 280 805 274 L805 282 C700 290 600 294 480 290 C300 284 170 246 0 246 Z" fill="#9aa3ae"/>
-    <!-- Dachaufbauten -->
-    <rect x="120" y="-12" width="100" height="14" rx="5" fill="#8f99a6"/>
-    <rect x="400" y="-10" width="70" height="12" rx="4" fill="#8f99a6"/>
-    <rect x="240" y="-16" width="140" height="10" rx="2" fill="#173a6b" stroke="#5a7fb0" stroke-width="1.5"/>
-    <g stroke="#5a7fb0" stroke-width="1"><path d="M275 -16 V-6 M310 -16 V-6 M345 -16 V-6"/></g>
-    <rect x="250" y="-6" width="6" height="6" fill="#6b7480"/><rect x="364" y="-6" width="6" height="6" fill="#6b7480"/>
-    <path d="M20 2 Q30 -6 60 -5 L115 -4 Q118 2 112 4 L30 6 Z M480 -2 L590 -3 Q620 -2 630 8 L600 6 L482 6 Z" fill="#ffffff" opacity="0.9"/>
-    <!-- Scheinwerfer, Kühlergrill, Stoßfänger -->
-    <path d="M782 176 L803 186 L804 206 L784 200 Z" fill="#fff4d0"/>
-    <path d="M804 186 L1000 150 L1000 250 L804 206 Z" fill="#fff4d0" opacity="0.07"/>
-    <rect x="786" y="214" width="20" height="40" rx="4" fill="#2a2f37"/>
-    <rect x="740" y="270" width="68" height="26" rx="6" fill="#3a414b"/>
+  <!-- Kastenwagen-Camper (Ducato-artig) mit GFK-Hochdach, vorne über das Fahrerhaus gezogen -->
+  <g transform="translate(1300 216) scale(0.9)" opacity="0.96" filter="url(#shadow)">
+    <!-- Blechkarosserie -->
+    <path d="M0 60 Q0 40 20 40 L640 40 L735 165 Q790 175 806 196 L816 216 L820 288 Q820 310 798 310 L781 310 A56 56 0 0 0 669 310 L226 310 A56 56 0 0 0 114 310 L22 310 Q0 310 0 288 Z" fill="url(#vanBody)"/>
+    <!-- GFK-Hochdach mit Nase über dem Fahrerhaus -->
+    <path d="M8 44 L8 6 Q10 -34 52 -36 L620 -36 Q676 -34 690 -10 Q696 8 680 24 Q664 38 646 44 L8 46 Z" fill="url(#vanBody)" stroke="#c3cad3" stroke-width="2"/>
+    <path d="M10 44 L660 44" stroke="#9aa3ae" stroke-width="3"/>
+    <!-- Frontscheibe (seitlich als schmaler Streifen) -->
+    <path d="M642 48 L654 48 L740 162 L730 164 Z" fill="url(#cab)"/>
+    <!-- Beifahrertür bis zur A-Säule, Fenster mit Dreieck -->
+    <path d="M575 48 L642 48 L732 164 L736 246 Q712 250 690 268 L670 300 L575 300 Z" fill="none" stroke="#7b8592" stroke-width="2.5"/>
+    <path d="M586 60 L636 60 L716 160 L586 160 Z" fill="url(#cab)"/>
+    <path d="M636 60 L650 60 L716 148 L700 150 Z" fill="#141c29" opacity="0.6"/>
+    <rect x="590" y="176" width="18" height="5" rx="2" fill="#4a525c"/>
+    <!-- Schiebetür (breiter), Griff rechts -->
+    <path d="M318 48 L566 48 L566 300 L318 300 Z" fill="none" stroke="#7b8592" stroke-width="2.5"/>
+    <rect x="344" y="62" width="196" height="88" rx="12" fill="#2a2f37"/><rect x="350" y="68" width="184" height="76" rx="9" fill="url(#window)"/>
+    <rect x="540" y="168" width="18" height="5" rx="2" fill="#4a525c"/>
+    <path d="M318 214 L566 214" stroke="#9aa3ae" stroke-width="1.5" opacity="0.6"/>
+    <!-- ein Heckfenster -->
+    <rect x="70" y="62" width="160" height="82" rx="12" fill="#2a2f37"/><rect x="76" y="68" width="148" height="70" rx="9" fill="url(#window)"/>
+    <!-- Zierstreifen im Knaus-Stil (generisch, ohne Logo) -->
+    <path d="M0 205 C180 200 300 252 520 258 C640 262 730 256 818 250 L819 268 C710 276 600 280 480 276 C300 270 160 226 0 228 Z" fill="#3c4450"/>
+    <path d="M0 236 C170 232 300 274 500 282 C620 286 730 280 820 274 L820 282 C710 290 600 294 480 290 C300 284 170 246 0 246 Z" fill="#9aa3ae"/>
+    <!-- Dach: Hauben, Solarmodul, Schnee -->
+    <rect x="110" y="-48" width="100" height="14" rx="5" fill="#8f99a6"/>
+    <rect x="420" y="-46" width="70" height="12" rx="4" fill="#8f99a6"/>
+    <rect x="240" y="-52" width="150" height="10" rx="2" fill="#173a6b" stroke="#5a7fb0" stroke-width="1.5"/>
+    <g stroke="#5a7fb0" stroke-width="1"><path d="M277 -52 V-42 M315 -52 V-42 M352 -52 V-42"/></g>
+    <rect x="250" y="-42" width="6" height="6" fill="#6b7480"/><rect x="374" y="-42" width="6" height="6" fill="#6b7480"/>
+    <path d="M30 -32 Q40 -40 70 -40 L105 -40 Q108 -34 102 -32 Z M500 -38 L615 -38 Q660 -37 676 -22 L660 -24 L502 -30 Z" fill="#ffffff" opacity="0.9"/>
+    <!-- Scheinwerfer, Grill, Stoßfänger -->
+    <path d="M798 192 L814 210 L816 230 L798 222 Z" fill="#fff4d0"/>
+    <path d="M816 212 L1000 180 L1000 270 L816 230 Z" fill="#fff4d0" opacity="0.07"/>
+    <rect x="800" y="234" width="20" height="36" rx="4" fill="#2a2f37"/>
+    <rect x="752" y="276" width="70" height="24" rx="6" fill="#3a414b"/>
     <!-- Räder -->
-    <circle cx="135" cy="310" r="50" fill="#0b0f15"/><circle cx="135" cy="310" r="25" fill="#9aa3ae"/><circle cx="135" cy="310" r="8" fill="#3a414b"/>
-    <circle cx="645" cy="310" r="50" fill="#0b0f15"/><circle cx="645" cy="310" r="25" fill="#9aa3ae"/><circle cx="645" cy="310" r="8" fill="#3a414b"/>
-    <ellipse cx="456" cy="352" rx="150" ry="20" fill="#ffb35c" opacity="0.15"/>
+    <circle cx="170" cy="310" r="50" fill="#0b0f15"/><circle cx="170" cy="310" r="25" fill="#9aa3ae"/><circle cx="170" cy="310" r="8" fill="#3a414b"/>
+    <circle cx="725" cy="310" r="50" fill="#0b0f15"/><circle cx="725" cy="310" r="25" fill="#9aa3ae"/><circle cx="725" cy="310" r="8" fill="#3a414b"/>
+    <ellipse cx="442" cy="352" rx="150" ry="20" fill="#ffb35c" opacity="0.15"/>
   </g>
 
   <!-- Leuchtende Datenleitungen: LevelControl → Pi → Venus OS -->
   <g fill="none" stroke-linecap="round" filter="url(#glow)">
     <path d="M1340 712 L1290 712 L1250 672 L1180 672" stroke="url(#lineOrange)" stroke-width="4"/>
-    <path d="M1560 712 L1500 742 L1280 742 L1240 702 L1170 702" stroke="url(#lineOrange)" stroke-width="3" opacity="0.8"/>
+    <path d="M1600 690 L1520 742 L1280 742 L1240 702 L1170 702" stroke="url(#lineOrange)" stroke-width="3" opacity="0.8"/>
     <path d="M800 600 L700 600 L660 560 L560 560" stroke="url(#lineBlue)" stroke-width="4"/>
     <path d="M800 630 L690 630 L640 590 L560 590" stroke="url(#lineBlue)" stroke-width="3" opacity="0.7"/>
   </g>
@@ -214,10 +220,10 @@
       <ellipse cx="1390" cy="712" rx="210" ry="42" stroke-width="1.5" opacity="0.4"/>
     </g>
     <g fill="none" stroke="#2a8fe0" filter="url(#glow)">
-      <ellipse cx="1582" cy="700" rx="105" ry="20" stroke-width="2" opacity="0.6"/>
+      <ellipse cx="1532" cy="682" rx="135" ry="24" stroke-width="2" opacity="0.6"/>
     </g>
     <!-- Hintere Flasche -->
-    <g transform="translate(1510 430) scale(0.72)" filter="url(#shadow)">
+    <g transform="translate(1440 340) scale(0.92)" filter="url(#dim)">
       <use href="#gasBottle"/>
       <circle cx="100" cy="352" r="6" fill="#4fc3ff" filter="url(#glow)"/>
     </g>
