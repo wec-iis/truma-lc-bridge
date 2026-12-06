@@ -1,4 +1,4 @@
-# truma-lc-bridge
+# truma-lc-bridge for Victron VenusOS
 
 **Truma LevelControl (Gasflaschen-Füllstand) → Victron Venus OS als nativer LPG-Tank – per direkter BLE-Verbindung vom Raspberry Pi.**
 
