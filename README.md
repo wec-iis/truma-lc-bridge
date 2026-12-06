@@ -2,7 +2,7 @@
 
 **Truma LevelControl (Gasflaschen-Füllstand) → Victron Venus OS als nativer LPG-Tank – per direkter BLE-Verbindung vom Raspberry Pi.**
 
-Neuentwicklung auf Basis einer Analyse von
+Dies ist eine Neuentwicklung auf Basis einer Analyse von
 [HAOS-Truma-Levelcontrol-Integration](https://github.com/cyclemat/HAOS-Truma-Levelcontrol-Integration),
 [VenusOS_BLE](https://github.com/mk4001/VenusOS_BLE),
 [inetbox2mqtt](https://github.com/mc0110/inetbox2mqtt),
@@ -13,12 +13,12 @@ Details: [docs/ANALYSE.md](docs/ANALYSE.md) · Entscheidungen: [docs/ARCHITEKTUR
 ## Kerngedanke
 
 Auf dem Venus-Pi streiten sich bis zu vier Parteien um Bluetooth:
-- `dbus-ble-sensors` (Ruuvi) übernimmt per Raw-HCI **jeden** Adapter.
+- `dbus-ble-sensors` (Ruuvi) übernimmt per Raw-HCI **jeden** Bluetooth-Adapter.
 - VenusOS_BLE nutzt BlueZ-Discovery.
 - Das WLAN teilt sich das Funkteil mit dem Onboard-Bluetooth.
-- Die LevelControl braucht als Einzige eine **Verbindung**.
+- Die LevelControl braucht als Einzige eine echte **Verbindung**.
 
-Darum hilft ein zweiter Dongle unter BlueZ nicht.
+Darum hilft ein zweiter BT-Dongle unter BlueZ nicht.
 
 truma-lc-bridge nimmt sich deshalb **einen eigenen USB-Dongle exklusiv** (Linux HCI User Channel) und spricht BLE darauf mit einem eigenen, schlanken Stack (HCI → L2CAP → ATT, reines Python):
 
