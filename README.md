@@ -16,6 +16,7 @@ Dies ist eine Neuentwicklung auf Basis einer Analyse von
 [dbus-mqtt-devices](https://github.com/freakent/dbus-mqtt-devices) und
 Victrons [dbus-ble-sensors](https://github.com/victronenergy/dbus-ble-sensors).
 Details: [docs/ANALYSE.md](docs/ANALYSE.md) · Entscheidungen: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) · Offene Punkte: [docs/VERIFIKATIONSPLAN.md](docs/VERIFIKATIONSPLAN.md) · Protokoll: [docs/PROTOKOLL.md](docs/PROTOKOLL.md)
+Ausblick Heizung (Truma Combi über iNet Box): [docs/HEIZUNG-MACHBARKEIT.md](docs/HEIZUNG-MACHBARKEIT.md)
 
 ## Kerngedanke
 
