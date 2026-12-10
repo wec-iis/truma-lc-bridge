@@ -127,7 +127,7 @@ Statt die Reihenfolge zu erzwingen, wählt hier **jeder per MAC-Adresse**:
 
 Die Patches für VenusOS_BLE werden im Fork [wec-iis/VenusOS_BLE-wec](https://github.com/wec-iis/VenusOS_BLE-wec) gepflegt (Branches `adapter-by-mac` und `soc-from-voltage`) und als getrennte Pull Requests an [mk4001/VenusOS_BLE](https://github.com/mk4001/VenusOS_BLE) angeboten. Die Dateien unter `contrib/venusos_ble/` sind daraus erzeugt (nur `src/` und `examples/`). Übernimmt mk4001 sie, entfallen die Patches.
 
-Die früheren, deutsch kommentierten Fassungen liegen unter `contrib/venusos_ble/alt/` (`0001-adapter-by-mac-de.patch`, `0002-soc-from-voltage-v3-de.patch`). Sie sind funktional gleich; wer sie eingespielt hat, muss nichts tauschen. Zum Entfernen (`patch -R`) aber die eingespielte Fassung verwenden.
+Die früheren, deutsch kommentierten Fassungen liegen unter `contrib/venusos_ble/alt/` (`0001-adapter-by-mac-de.patch`, `0002-soc-from-voltage-v3-de.patch`). `0001-adapter-by-mac-de.patch` ist funktional gleich; `0002-soc-from-voltage-v3-de.patch` entspricht v3 (ohne Lückenerkennung, siehe Tabelle unten). Zum Entfernen (`patch -R`) aber die eingespielte Fassung verwenden.
 
 Patch für VenusOS_BLE einspielen (Pfad laut dessen README):
 ```bash
@@ -154,7 +154,8 @@ Wer eine ältere Version von Patch 2 eingespielt hat, entfernt sie vorher. Erst 
 |---------|--------|---------------|
 | v1 | ohne Ladeerkennung | `alt/0002-soc-from-voltage-v1.patch` |
 | v2 | mit Ladeerkennung, ohne Temperaturausgleich | `alt/0002-soc-from-voltage-v2.patch` |
-| v3-de | wie heute, deutsch kommentiert (funktional gleich, muss nicht getauscht werden) | `alt/0002-soc-from-voltage-v3-de.patch` |
+| v3 | mit Ladeerkennung und Temperaturausgleich, ohne Lückenerkennung (Stand bis 10.12.2026) | `alt/0002-soc-from-voltage-v3.patch` |
+| v3-de | wie v3, deutsch kommentiert | `alt/0002-soc-from-voltage-v3-de.patch` |
 
 ```bash
 cd /data/victron-ble-dbus && patch -R -p1 --dry-run < /data/truma-lc-bridge/contrib/venusos_ble/alt/0002-soc-from-voltage-v2.patch
@@ -187,6 +188,7 @@ Die Defaults sind **Annahmen**:
 - **„Voll nach 24 h Dauerladen“** ist nicht belegt. Wie lange es dauert, hängt vom Ladestrom und vom Ausgangszustand ab.
 
 Weitere Hinweise:
+- **Messlücken:** Kommt länger als `connected_timeout_seconds` (Default 180 s) kein Wert, etwa weil der Sense außer Reichweite war, starten Lade- und Ruhezeit neu. Eine Lücke zählt also weder als Laden noch als Ruhe; bis dahin bleibt der letzte Wert stehen. Ohne das konnte ein langer Ausfall mit anschließender Ladespannung zu früh 100 % ergeben (v3 und älter).
 - Kommt der erste Wert nach einem Neustart unterhalb der Schwelle, wird sofort die Kennlinie verwendet. Kommt er während des Ladens, steht „--%“ da, bis eine Ruhephase oder die 24 h vorbei sind.
 - Ein Spannungseinbruch während der Fahrt (Smart-Lichtmaschine) zählt als Abklingen und wird nicht als Ruhe gewertet.
 

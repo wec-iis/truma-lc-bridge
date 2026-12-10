@@ -1,6 +1,6 @@
-From 43c37d1ae85d49d2067b0725c5d2ccaa89825172 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Sun, 6 Dec 2026 11:04:30 +0000
+From 12d599c1a7abba8b6332b54feca14c52665ff584 Mon Sep 17 00:00:00 2001
+From: wec-iis <167104032+wec-iis@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 15:53:49 +0000
 Subject: [PATCH] Estimate SoC from resting voltage for devices without SoC
  (Smart Battery Sense)
 
@@ -15,16 +15,18 @@ voltage (BCI values from Battery University BU-903, table 3):
   continuous charging SoC = 100 %
 - the curve applies again only after soc_rest_hours (4 h) of rest
 - optional temperature compensation soc_temp_coeff_mv_per_k (default 0)
+- if no reading arrives for longer than connected_timeout_seconds, the
+  charge and rest timers restart (a gap is not counted as charging/rest)
 
 A SoC reported by the device itself always takes precedence.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_015tYxUxWr7S2CxWCnaC1gX5
+Generated from wec-iis/VenusOS_BLE-wec, branch soc-from-voltage
+(5662d4c), src/ and examples/ only.
 ---
- examples/config.venus.example.toml         |  13 +++
- src/victron_ble_mqtt_gateway/config.py     |  39 +++++++
- src/victron_ble_mqtt_gateway/venus_dbus.py | 116 ++++++++++++++++++++-
- 3 files changed, 166 insertions(+), 2 deletions(-)
+ examples/config.venus.example.toml         |  13 ++
+ src/victron_ble_mqtt_gateway/config.py     |  39 ++++++
+ src/victron_ble_mqtt_gateway/venus_dbus.py | 132 ++++++++++++++++++++-
+ 3 files changed, 182 insertions(+), 2 deletions(-)
 
 diff --git a/examples/config.venus.example.toml b/examples/config.venus.example.toml
 index 878a801..58d4fa4 100644
@@ -111,10 +113,10 @@ index fcc99b2..b7e1a62 100644
      """Parse the small TOML subset used by this project.
  
 diff --git a/src/victron_ble_mqtt_gateway/venus_dbus.py b/src/victron_ble_mqtt_gateway/venus_dbus.py
-index a03dcee..97b6a43 100644
+index a03dcee..04c20a1 100644
 --- a/src/victron_ble_mqtt_gateway/venus_dbus.py
 +++ b/src/victron_ble_mqtt_gateway/venus_dbus.py
-@@ -11,12 +11,122 @@ from .topics import clean_topic_part, flatten_payload
+@@ -11,12 +11,138 @@ from .topics import clean_topic_part, flatten_payload
  
  logger = logging.getLogger(__name__)
  
@@ -163,6 +165,10 @@ index a03dcee..97b6a43 100644
 +    charge_voltage, the curve is used right away (ASSUMPTION: battery is resting).
 +    temp_coeff_v_per_k: optional temperature compensation of the resting voltage to
 +    25 °C (curve only, not charge detection); 0 = off.
++    max_gap_s: if two readings are further apart than this (e.g. the sensor was out
++    of range), the charge and rest timers restart, because nothing is known about
++    the gap. Without this, a gap would count as continuous charging or rest.
++    The last SoC is kept. None or 0 = off.
 +    """
 +
 +    def __init__(
@@ -173,8 +179,10 @@ index a03dcee..97b6a43 100644
 +        full_after_charge_s: float = 24 * 3600,
 +        clock: Any = time.monotonic,
 +        temp_coeff_v_per_k: float = 0.0,
++        max_gap_s: Optional[float] = None,
 +    ) -> None:
 +        self.curve = curve
++        self.max_gap_s = max_gap_s
 +        self.temp_coeff_v_per_k = temp_coeff_v_per_k
 +        self.charge_voltage = charge_voltage
 +        self.rest_s = rest_s
@@ -184,6 +192,7 @@ index a03dcee..97b6a43 100644
 +        self.soc: Optional[float] = None
 +        self._charge_since: Optional[float] = None
 +        self._below_since: Optional[float] = None
++        self._last_update: Optional[float] = None
 +
 +    def compensate(self, voltage: float, temperature: Optional[float]) -> float:
 +        if not self.temp_coeff_v_per_k or temperature is None:
@@ -192,6 +201,14 @@ index a03dcee..97b6a43 100644
 +
 +    def update(self, voltage: float, temperature: Optional[float] = None) -> Optional[float]:
 +        now = self.clock()
++        if self.max_gap_s and self._last_update is not None and now - self._last_update > self.max_gap_s:
++            logger.info(
++                "SoC estimate (%s): no reading for %.0f s; restarting charge/rest timers",
++                self.curve, now - self._last_update,
++            )
++            self._charge_since = None
++            self._below_since = None
++        self._last_update = now
 +        if voltage >= self.charge_voltage:
 +            self._below_since = None
 +            if self._charge_since is None:
@@ -230,6 +247,7 @@ index a03dcee..97b6a43 100644
 +                rest_s=device.soc_rest_hours * 3600,
 +                full_after_charge_s=device.soc_full_after_charge_hours * 3600,
 +                temp_coeff_v_per_k=getattr(device, "soc_temp_coeff_mv_per_k", 0.0) / 1000.0,
++                max_gap_s=max(1, int(config.venus_dbus.connected_timeout_seconds)),
 +            )
 +            for device in config.devices
 +            if getattr(device, "soc_from_voltage", "")
@@ -237,7 +255,7 @@ index a03dcee..97b6a43 100644
          self.last_seen_by_address: dict[str, float] = {}
          self.mainloop: Any = None
          self.thread: Optional[threading.Thread] = None
-@@ -189,12 +299,12 @@ class VenusDbusBridge:
+@@ -189,12 +315,12 @@ class VenusDbusBridge:
          elif device_type == "charger":
              self._update_ac_charger_service(service, flat)
          else:
@@ -252,7 +270,7 @@ index a03dcee..97b6a43 100644
          voltage = _first_number(flat, "voltage", "battery_voltage", "dc_0_voltage")
          current = _first_number(flat, "current", "battery_current", "dc_0_current")
          power = _first_number(flat, "power", "battery_power", "dc_0_power")
-@@ -203,6 +313,8 @@ class VenusDbusBridge:
+@@ -203,6 +329,8 @@ class VenusDbusBridge:
  
          if power is None and voltage is not None and current is not None:
              power = voltage * current
