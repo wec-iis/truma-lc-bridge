@@ -65,6 +65,21 @@ Hinweis: Die Shell auf Venus ist BusyBox, `head -60` geht dort nicht, nur `head 
 | R5 | Nur eine Verbindung an der Box | Solange der Pi verbunden ist, ist die Truma-App ausgesperrt (Vorlage und S.O.C. übereinstimmend) | „Nur bei Bedarf verbinden“ wie bei S.O.C. vorsehen |
 | R6 | Standard-Agent | Die Vorlage meldet sich als Standard-Agent von BlueZ an. *Annahme:* Auf Venus gibt es keinen anderen Standard-Agenten; nicht geprüft | `busctl` bzw. Log beim Start |
 
+### 2a. Befund Probelauf 2026-12-11: Venus legt keinen GATT-Client an
+
+`inetbox_probe.py pair` an der echten Box (`3C:E4:B0:B5:38:15`): Die Box verband sich nach Tastendruck mit dem Pi,
+koppelte (`Bonded: True`, ohne `LD_PRELOAD`-Eingriff, der Agent wurde nicht gefragt) und abonnierte den App-Dienst.
+Nach rund 60 s trennte sie wieder; der Pi konnte nichts lesen.
+
+Ursache: Venus setzt in `/etc/bluetooth/ble.conf` `ReverseServiceDiscovery = false`. BlueZ 5.72 legt dann für
+Verbindungen, die die Gegenstelle aufgebaut hat, keinen GATT-Client an (`src/device.c`, `gatt_client_init`:
+„Reverse service discovery disabled: skipping GATT client“). Der Standardwert in BlueZ ist `true` (`src/main.c`),
+deshalb tritt das unter Home Assistant OS nicht auf. Die Box wirbt selbst nicht (`bluetoothctl info` ohne RSSI),
+der Pi kann sich also nicht seinerseits verbinden.
+
+Konsequenz: R3 und R6 sind entschärft. Weg A braucht auf Venus `ReverseServiceDiscovery = true`. Nächster Test:
+die Einstellung nur zur Laufzeit per Bind-Mount ändern (ein Neustart stellt den Originalzustand her).
+
 ## 3. Bedienung in gui-v2: drei Wege
 
 ### 3a. Eigener Dienst mit Schaltelementen (Switch-Pane), ab v3.85 nutzbar – **empfohlen**

@@ -481,26 +481,34 @@ class Probe:
         from dbus_fast import Variant
         await self.call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", [iface, name, Variant(sig, value)])
 
+    def _device_update(self, path, props, added=False):
+        """Gemeinsame Auswertung für PropertiesChanged und InterfacesAdded eines Device1."""
+        if not self.adapter or not path.startswith(self.adapter + "/dev_") or path.count("/") != 4:
+            return
+        mac = mac_from_path(path)
+        changes = {k: v for k, v in props.items()
+                   if k in ("Connected", "Paired", "Bonded", "ServicesResolved", "Trusted", "Name")}
+        if added:
+            log(f"{mac}: neu in BlueZ {changes}")
+        elif changes:
+            log(f"{mac}: {changes}")
+        if changes:
+            self.events.append({"t": round(time.monotonic() - _T0, 2), "mac": mac, "added": added, **changes})
+        if changes.get("Connected") and self.candidate is None and self.pair_window_open() \
+                and (self.box is None or mac == self.box):
+            self.candidate = path
+            log(f"{mac}: als Box-Kandidat übernommen")
+        self.changed.set()
+
     def _on_message(self, msg):
         from dbus_fast import MessageType
-        if msg.message_type != MessageType.SIGNAL or not msg.path or "/dev_" not in msg.path:
+        if msg.message_type != MessageType.SIGNAL or not msg.body:
             return
-        if not self.adapter or not msg.path.startswith(self.adapter + "/"):
-            return
-        mac = mac_from_path(msg.path)
-        if msg.member == "PropertiesChanged" and msg.body and msg.body[0] == "org.bluez.Device1":
-            changes = {k: _plain(v) for k, v in msg.body[1].items()
-                       if k in ("Connected", "Paired", "Bonded", "ServicesResolved", "Trusted", "Name")}
-            if changes:
-                log(f"{mac}: {changes}")
-                self.events.append({"t": round(time.monotonic() - _T0, 2), "mac": mac, **changes})
-                if changes.get("Connected") and self.candidate is None and self.pair_window_open() \
-                        and (self.box is None or mac == self.box) and msg.path.count("/") == 4:
-                    self.candidate = msg.path
-            self.changed.set()
-        elif msg.member == "InterfacesAdded" and msg.body and "org.bluez.Device1" in msg.body[1]:
-            log(f"{mac}: neu in BlueZ")
-            self.changed.set()
+        if msg.member == "PropertiesChanged" and msg.body[0] == "org.bluez.Device1" and msg.path:
+            self._device_update(msg.path, {k: _plain(v) for k, v in msg.body[1].items()})
+        elif msg.member == "InterfacesAdded" and "org.bluez.Device1" in msg.body[1]:
+            # Pfad des Signals ist "/", der Gerätepfad steht im ersten Argument
+            self._device_update(msg.body[0], _plain(msg.body[1]["org.bluez.Device1"]), added=True)
 
     async def connect(self):
         from dbus_fast import BusType
@@ -564,16 +572,24 @@ class Probe:
     async def wait_for_box(self, timeout, need_paired):
         """Wartet, bis die Box verbunden, Dienste aufgelöst und (falls verlangt) gekoppelt ist."""
         deadline = time.monotonic() + timeout
-        last = None
+        resolved_hint_at = None
+        hinted = False
         while time.monotonic() < deadline:
             path = device_path(self.adapter, self.box) if self.box else self.candidate
             if path:
                 p = await self.device_props(path)
-                state = (p.get("Connected"), p.get("ServicesResolved"), p.get("Paired"))
-                if state != last:
-                    last = state
-                if p.get("Connected") and p.get("ServicesResolved") and (p.get("Paired") or not need_paired):
+                paired = p.get("Paired") or p.get("Bonded")
+                if p.get("Connected") and p.get("ServicesResolved") and (paired or not need_paired):
                     return path, p
+                if p.get("Connected") and paired and not p.get("ServicesResolved"):
+                    resolved_hint_at = resolved_hint_at or time.monotonic()
+                    if not hinted and time.monotonic() - resolved_hint_at > 15:
+                        hinted = True
+                        log("Box verbunden und gekoppelt, aber BlueZ löst ihre Dienste nicht auf. Auf Venus OS "
+                            "liegt das an `ReverseServiceDiscovery = false` in /etc/bluetooth/ble.conf: BlueZ "
+                            "legt für eingehende Verbindungen dann keinen GATT-Client an.")
+                else:
+                    resolved_hint_at = None
             self.changed.clear()
             try:
                 await asyncio.wait_for(self.changed.wait(), min(2.0, max(0.1, deadline - time.monotonic())))
@@ -706,9 +722,12 @@ async def _session(args, pair):
         if not box_path:
             cand = probe.box and device_path(probe.adapter, probe.box) or probe.candidate
             p = await probe.device_props(cand) if cand else {}
-            log(f"Keine nutzbare Verbindung in {wait_s} s. Letzter Zustand: "
-                f"Connected={p.get('Connected')}, ServicesResolved={p.get('ServicesResolved')}, Paired={p.get('Paired')}")
-            if p.get("Connected") and not p.get("Paired"):
+            if cand:
+                result["box"] = mac_from_path(cand)
+            log(f"Keine nutzbare Verbindung in {wait_s} s. Gegenstelle {mac_from_path(cand) if cand else '-'}: "
+                f"Connected={p.get('Connected')}, ServicesResolved={p.get('ServicesResolved')}, "
+                f"Paired={p.get('Paired')}, Bonded={p.get('Bonded')}")
+            if p.get("Connected") and not (p.get("Paired") or p.get("Bonded")):
                 log("Hinweis: Verbindung ohne Kopplung. Möglich ist das Zeitproblem beim Koppeln (R3).")
             box_path = cand
             return 1
