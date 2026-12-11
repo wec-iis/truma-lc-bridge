@@ -1,6 +1,7 @@
 # Machbarkeit: Truma Combi (CP Plus + iNet Box) über Venus OS steuern
 
-Stand 2026-12-07. Reine Schreibtischprüfung anhand der Quelltexte; **nichts davon ist auf dem Pi getestet.**
+Stand 2026-12-07, ergänzt 2026-12-11. Abschnitt 1 und 2 beruhen auf den Quelltexten; die Paket- und Adapterwerte sind
+am 2026-12-11 auf dem Pi bestätigt (Abschnitt 1a). **Eine Verbindung zur iNet Box ist noch nicht getestet.**
 Belegte Aussagen nennen ihre Quelle, Annahmen sind als *Annahme* gekennzeichnet.
 
 Ausgangslage: Combi mit CP Plus und klassischer iNet Box. Weg A (Bluetooth zur vorhandenen Box, Pi gibt sich als
@@ -15,7 +16,7 @@ dazu die Zweige `b3.80` von `victronenergy/openembedded-core` und `victronenergy
 
 | Bedarf der Vorlage | Venus OS v3.85 (Raspberry Pi) | Beleg | Bewertung |
 |---|---|---|---|
-| Python ≥ 3.8 | Python **3.12.16** | `oe-core b3.80: python3_3.12.16.bb` | ✅ |
+| Python ≥ 3.8 | Python **3.12.15** (auf dem Pi; der Buildzweig `b3.80` enthält heute 3.12.16, v3.85 wurde also mit einem älteren Stand gebaut) | `python3 -V` auf dem Pi | ✅ |
 | BlueZ mit LE-Werbung, GATT-Server, Agent | BlueZ **5.72**, `bluetoothd -E` (experimentell an), `ControllerMode = le`, `Privacy = device` | `oe-core b3.80: bluez5_5.72.bb`; `meta-venus/recipes-connectivity/bluez5/files/{init.default,ble.conf}` | ✅ grundsätzlich; Privacy siehe Risiken |
 | `dbus-next 0.2.3` | **nicht** im Image. Rezept existiert in meta-python, ein Paket im Victron-Feed ist nicht belegt | `meta-openembedded b3.80: python3-dbus-next_0.2.3.bb` | ⚠️ ersetzen |
 | (Ersatz) `dbus-fast` | **2.21.1 im Image**, weil `dbus-shelly` es braucht; `dbus-shelly` ist auf allen Maschinen außer CCGX installiert | `dbus-shelly_2.17.bb` (RDEPENDS), `packagegroup-venus-machine.bb` Z. 125–127, `venus-image.inc` | ✅ |
@@ -34,6 +35,24 @@ Austausch der Importe; geprüft wird das erst mit dem Probe-Werkzeug (Abschnitt 
 Die Vorlage nutzt diese BlueZ-Schnittstellen: `Adapter1`, `AgentManager1`/`Agent1` (`NoInputNoOutput`, als
 Standard-Agent), `GattManager1`, `GattService1`, `GattCharacteristic1`, `LEAdvertisingManager1`, `LEAdvertisement1`,
 `Device1` (`Trusted`). Alle gibt es in BlueZ 5.72.
+
+### 1a. Auf dem Pi bestätigt (2026-12-11, nur lesende Befehle)
+
+| Prüfung | Ergebnis | Befehl |
+|---|---|---|
+| Venus OS | v3.85 (Build 20261022164917) | `cat /opt/victronenergy/version` |
+| Python | 3.12.15 | `python3 -V` |
+| BlueZ | 5.72, läuft als `/usr/libexec/bluetooth/bluetoothd -E -f /etc/bluetooth/ble.conf` (nicht im PATH) | `ps`, `bluetoothd -v`, `bluetoothctl --version` |
+| `dbus-fast` / `aiohttp` | 2.21.1 / 3.9.5, ohne `pip` | `importlib.metadata.version` |
+| `ble.conf` | `ControllerMode = le`, `Privacy = device`, `ReverseServiceDiscovery = false` | `cat /etc/bluetooth/ble.conf` |
+| Adapter in BlueZ | nur der Onboard-Chip `DC:A6:32:80:93:FA` (der Dongle gehört der Gas-Bridge) | `bluetoothctl list` |
+| Rollen | `central`, `peripheral` | `bluetoothctl show` |
+| Werbung | 4 Plätze, 1 belegt; max. 31 Byte Werbedaten und 31 Byte Scan-Antwort | `bluetoothctl show` |
+| GATT-Server | BlueZ hat bereits 3 herstellerspezifische Dienste registriert (`68c10001-…`, `97580001-…`, `306b0001-…`); *Annahme:* von Victrons eigenem Bluetooth-Dienst | `bluetoothctl show` |
+| `Pairable`, `Discoverable` | beide `yes` | `bluetoothctl show` |
+| `/data/apps` | fehlt (auf v3.85 erwartet; nur für 3b nötig) | `ls /data/apps` |
+
+Hinweis: Die Shell auf Venus ist BusyBox, `head -60` geht dort nicht, nur `head -n 60`.
 
 ## 2. Risiken auf der Bluetooth-Seite
 
@@ -108,21 +127,38 @@ der Remote Console. Mit 3a/3b überflüssig.
 
 ## 5. Nächste Schritte
 
-1. Auf dem Pi die Annahmen dieses Dokuments prüfen (rein lesend, ändert nichts):
-   ```bash
-   cat /opt/victronenergy/version; bluetoothd -v; python3 -V
-   ```
-   ```bash
-   python3 -c "import dbus_fast, aiohttp; print(dbus_fast.__version__ if hasattr(dbus_fast,'__version__') else 'dbus_fast ok', aiohttp.__version__)"
-   ```
-   ```bash
-   cat /etc/default/bluetooth /etc/bluetooth/ble.conf; bluetoothctl list; ls /data/apps 2>&1
-   ```
-2. `tools/inetbox_probe.py`: werben, koppeln (Taste an der Box), Messwerte lesen, **nichts schreiben**, auf `dbus-fast`
-   und dem Onboard-Adapter (per MAC). Klärt R1, R3, R4, R6.
+1. ~~Auf dem Pi die Annahmen prüfen~~ erledigt 2026-12-11, siehe 1a.
+2. Probelauf mit `tools/inetbox_probe.py` (siehe unten). Klärt R1, R3, R4, R6.
 3. Bei Erfolg: ADR in `ARCHITEKTUR.md` (eigenes Repo oder Teil dieses Projekts), dann Dienst nach 3a, Schreiben hinter
    einer Freigabe, Sicherheitsregeln aus Abschnitt 4.
 4. Plugin-Seite (3b) erst, wenn Venus OS mit gui-v2 ≥ 1.4.6 als Release erscheint.
+
+### Probelauf mit `tools/inetbox_probe.py`
+
+Das Werkzeug schreibt **nie** auf die Box (kein `WriteValue`, kein Abonnieren). Es nutzt nur `dbus-fast` und BlueZ auf
+dem Onboard-Chip. Am Ende meldet es Werbung, GATT-Dienst und Agent wieder ab und trennt die Box, damit die Truma-App
+wieder verbinden kann. Lokal getestet ist es mit Unit-Tests und gegen ein nachgebautes BlueZ, **nicht** an einer echten Box.
+
+| Schritt | Befehl | Klärt |
+|---|---|---|
+| a) Adapter prüfen (ändert nichts) | `python3 inetbox_probe.py check` | Werbung/GATT-Server vorhanden |
+| b) Koppeln: Bluetooth auf gekoppelten Handys aus, dann Befehl starten und **die Bluetooth-Taste an der Box drücken** | `python3 inetbox_probe.py pair --window 180 --dump --json /data/inetbox-pair.json` | R1, R3, R6; liefert die Adresse der Box |
+| c) Wiedererkennung nach Neustart des Pi | `python3 inetbox_probe.py read --box <BOX-MAC> --wait 300` | R4 |
+| d) Dauerverbindung neben VenusOS_BLE und Ruuvi | `python3 inetbox_probe.py read --box <BOX-MAC> --hold 86400 --interval 60 --json /data/inetbox-24h.json` | R1 |
+| Rückbau | `python3 inetbox_probe.py forget --box <BOX-MAC>` | entfernt die Kopplung |
+
+Ohne `--box` akzeptiert `pair` die erste Gegenstelle, die sich im Fenster verbindet. Bietet sie keine iNet-Box-Dienste an,
+wird ihre Kopplung sofort wieder entfernt. Für die Dauer des Fensters ist das Werkzeug Standard-Agent von BlueZ (R6).
+Mit `--box` lehnt es in dieser Zeit Kopplungen anderer Geräte (z. B. VictronConnect) ab; ohne `--box` nimmt es die
+erste Anfrage an. Während des Fensters also kein anderes Gerät mit dem Pi koppeln. Alle Änderungen gelten nur zur Laufzeit,
+ein Neustart des Pi stellt den vorherigen Zustand von Werbung und Agent her. Die Kopplung selbst bleibt gespeichert, bis
+`forget` sie entfernt.
+
+Woran man die Risiken erkennt:
+- **R3 (Zeitproblem):** Die Box verbindet sich (`Connected: True`), aber `Paired` wird nicht `True`, und das Werkzeug meldet
+  „Verbindung ohne Kopplung“.
+- **R4 (Privacy):** Bei c) verbindet sich die Box nach dem Neustart nicht wieder.
+- **R6 (Agent):** Bei b) erscheint keine Zeile „Agent: … angenommen“, obwohl die Box sich verbindet.
 
 ## Lizenzen der Vorlagen
 

@@ -52,7 +52,7 @@ Fallback ohne zweiten Dongle: `transport = bluez` (gemeinsamer Adapter über blu
 | Veraltete Werte | bleiben stillschweigend stehen | `/Status`, `/Connected`, `/Truma/AgeSeconds` |
 | Messung auf Abruf | HA-Button | D-Bus `/Truma/MeasureNow` (GUI, Node-RED, MQTT) |
 | Sensorbatterie | Ultraschall-Trigger bei jeder Abfrage, alle 10 min | Trigger nur nach Start, bei Anforderung und höchstens alle 6 h; adaptives Intervall 30 min → 3 h; ohne Trigger nur 1 Lesezugriff pro Verbindung (ADR-008) |
-| Diagnose | – | `tools/lc_probe.py` (who, adapters, hci-scan, hci-read, BlueZ-Modi), `tools/venus_bt_diag.sh` |
+| Diagnose | – | `tools/lc_probe.py` (who, adapters, hci-scan, hci-read, BlueZ-Modi), `tools/venus_bt_diag.sh`; Heizung: `tools/inetbox_probe.py` (nur lesen, siehe HEIZUNG-MACHBARKEIT.md) |
 | Mehrere Adapter | – | Auswahl per MAC, Fremdzugriffs-Erkennung, Scan-Watchdog |
 
 ## Status
