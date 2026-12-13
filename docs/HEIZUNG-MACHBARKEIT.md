@@ -80,6 +80,14 @@ der Pi kann sich also nicht seinerseits verbinden.
 Konsequenz: R3 und R6 sind entschärft. Weg A braucht auf Venus `ReverseServiceDiscovery = true`. Nächster Test:
 die Einstellung nur zur Laufzeit per Bind-Mount ändern (ein Neustart stellt den Originalzustand her).
 
+### 2b. Befund 2026-12-12: Zeitproblem beim Wiederverbinden (R3) bestätigt
+
+Mit `ReverseServiceDiscovery = true` (Bind-Mount, nur zur Laufzeit) und bestehender Kopplung verband sich die Box
+ab 2,9 s rund 220 Mal für jeweils etwa 0,25 s und trennte sofort wieder. BlueZ 5.72 verlangt bei gekoppelten Geräten
+sofort die Verschlüsselung (`src/device.c`: „Elevating security level since LTK is available“). Das ist das in der
+Vorlage beschriebene Zeitproblem; dort hilft eine Verzögerung um 800 ms per `LD_PRELOAD`. Eigene Fassung:
+`contrib/inetbox_delay/`. Die Kopplung übersteht einen Neustart des Pi (`Paired: yes` nach Reboot).
+
 ## 3. Bedienung in gui-v2: drei Wege
 
 ### 3a. Eigener Dienst mit Schaltelementen (Switch-Pane), ab v3.85 nutzbar – **empfohlen**
